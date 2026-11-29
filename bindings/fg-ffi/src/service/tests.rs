@@ -972,3 +972,82 @@ fn session_report_rejects_an_unknown_instance() {
         );
     });
 }
+
+#[test]
+fn runtime_pack_list_reports_an_unset_index() {
+    let (_dir, service) = fixture();
+    service.block_on(async {
+        let list = service
+            .rpc("runtime.pack.list", json!({}))
+            .await
+            .expect("list");
+        assert_eq!(list["indexError"], json!("error.java.android_index_unset"));
+        assert!(list["available"].as_array().expect("available").is_empty());
+        assert!(list["installed"].as_array().expect("installed").is_empty());
+        assert_eq!(list["supported"], json!(cfg!(target_os = "android")));
+    });
+}
+
+#[test]
+fn runtime_pack_install_requires_a_configured_index() {
+    let (_dir, service) = fixture();
+    service.block_on(async {
+        let error = service
+            .rpc(
+                "runtime.pack.install",
+                json!({ "id": "android-jre17-arm64" }),
+            )
+            .await
+            .expect_err("no index");
+        assert_eq!(error.message_key, "error.java.android_index_unset");
+    });
+}
+
+#[test]
+fn runtime_pack_remove_requires_an_installed_pack() {
+    let (_dir, service) = fixture();
+    service.block_on(async {
+        let error = service
+            .rpc(
+                "runtime.pack.remove",
+                json!({ "id": "android-jre17-arm64" }),
+            )
+            .await
+            .expect_err("not installed");
+        assert_eq!(error.message_key, "error.java.android_pack_not_installed");
+    });
+}
+
+#[test]
+fn java_list_reports_android_packs_without_an_executable() {
+    let (directory, service) = fixture();
+    let home = directory.path().join("runtimes/android-jre17-arm64");
+    std::fs::create_dir_all(home.join("lib/server")).expect("lib");
+    std::fs::write(home.join("lib/server/libjvm.so"), b"jvm").expect("jvm");
+    std::fs::write(home.join("lib/libjli.so"), b"jli").expect("jli");
+    std::fs::write(
+        home.join("release"),
+        "JAVA_VERSION=\"17.0.12\"\nOS_ARCH=\"aarch64\"\n",
+    )
+    .expect("release");
+
+    service.block_on(async {
+        let list = service.rpc("java.list", json!({})).await.expect("list");
+        let rows = list["runtimes"].as_array().expect("runtimes");
+        let row = rows
+            .iter()
+            .find(|row| row["kind"] == json!("android"))
+            .expect("android runtime row");
+        assert_eq!(row["executable"], json!(""));
+        assert!(
+            row["jvmLibrary"]
+                .as_str()
+                .is_some_and(|path| path.ends_with("libjvm.so"))
+        );
+        assert!(
+            row["jliLibrary"]
+                .as_str()
+                .is_some_and(|path| path.ends_with("libjli.so"))
+        );
+    });
+}

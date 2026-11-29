@@ -227,8 +227,9 @@ async fn installs_and_builds_a_launch_command_against_a_mock_origin() {
     let resolved = resolver.resolve_local("test").expect("resolved");
     verify_installed(&layout, &resolved, &context()).expect("complete");
     let java = JavaRuntime {
+        kind: fg_java::JavaRuntimeKind::Desktop,
         home: PathBuf::from("/jdk-21"),
-        executable: PathBuf::from("/jdk-21/bin/java"),
+        executable: Some(PathBuf::from("/jdk-21/bin/java")),
         version: Some(JavaVersion {
             major: 21,
             full: "21.0.9".into(),
@@ -236,6 +237,8 @@ async fn installs_and_builds_a_launch_command_against_a_mock_origin() {
         arch: JavaArch::Arm64,
         vendor: None,
         source: JavaSource::ExtraRoot,
+        jvm_library: None,
+        jli_library: None,
     };
     let plan = LaunchPlan::build(
         &layout,

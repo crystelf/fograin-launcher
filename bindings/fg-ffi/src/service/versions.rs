@@ -149,7 +149,7 @@ impl Service {
                 .and_then(|instance| instance.overrides.java.clone())
                 .or_else(|| self.config().ok().and_then(|config| config.game.java));
             if let Some(path) = configured {
-                Some(explicit_java(&path)?.executable)
+                explicit_java(&path)?.executable
             } else {
                 let selection = self
                     .ensure_java(
@@ -159,7 +159,7 @@ impl Service {
                         false,
                     )
                     .await?;
-                Some(selection.runtime.executable)
+                selection.runtime.executable
             }
         } else {
             None

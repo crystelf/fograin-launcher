@@ -722,7 +722,7 @@ impl LaunchPlan {
         }
 
         let (program, jvm_library, jli_library) = match target {
-            PlanTarget::Desktop(java) => (Some(java.executable.clone()), None, None),
+            PlanTarget::Desktop(java) => (java.executable.clone(), None, None),
             PlanTarget::Android(android) => (
                 None,
                 Some(android.jvm_library.clone()),
@@ -1823,8 +1823,9 @@ mod tests {
 
     fn fake_java_arch(arch: JavaArch) -> JavaRuntime {
         JavaRuntime {
+            kind: fg_java::JavaRuntimeKind::Desktop,
             home: PathBuf::from("/jdk-21"),
-            executable: PathBuf::from("/jdk-21/bin/java"),
+            executable: Some(PathBuf::from("/jdk-21/bin/java")),
             version: Some(JavaVersion {
                 major: 21,
                 full: "21.0.9".into(),
@@ -1832,6 +1833,8 @@ mod tests {
             arch,
             vendor: None,
             source: JavaSource::ExtraRoot,
+            jvm_library: None,
+            jli_library: None,
         }
     }
 

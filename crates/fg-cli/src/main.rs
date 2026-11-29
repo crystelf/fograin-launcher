@@ -1729,23 +1729,21 @@ async fn command_install(
     let base = resolver.resolve_remote(&args.version).await?;
     let java = if loader_kind.is_some_and(LoaderKind::requires_java) && !args.dry_run {
         if let Some(path) = config::read_config(root)?.game.java {
-            Some(explicit_runtime(&path)?.executable)
+            explicit_runtime(&path)?.executable
         } else {
             let manager = java_manager(&layout, &downloader, table, source, region);
-            Some(
-                ensure_java_for_cli(
-                    &manager,
-                    &layout,
-                    base.java_major,
-                    base.java_component(),
-                    JavaArch::host(),
-                    false,
-                    args.auto_java,
-                )
-                .await?
-                .runtime
-                .executable,
+            ensure_java_for_cli(
+                &manager,
+                &layout,
+                base.java_major,
+                base.java_component(),
+                JavaArch::host(),
+                false,
+                args.auto_java,
             )
+            .await?
+            .runtime
+            .executable
         }
     } else {
         None
@@ -2006,7 +2004,9 @@ async fn command_launch(
     );
     println!(
         "java      {} ({} {})",
-        java.executable.display(),
+        java.executable
+            .as_ref()
+            .map_or_else(|| "-".to_string(), |path| path.display().to_string()),
         java.version
             .as_ref()
             .map_or_else(|| "?".to_string(), |version| version.full.clone()),

@@ -187,7 +187,14 @@ data class CoreJavaRuntime(
     val major: Int? = null,
     val arch: String = "",
     val home: String = "",
+    /** Empty for an Android pack: it has no `bin/java`. */
     val executable: String = "",
+    /** `desktop` or `android`. */
+    val kind: String = "desktop",
+    /** Android: `lib/server/libjvm.so`. */
+    val jvmLibrary: String? = null,
+    /** Android: `lib/libjli.so`; absent falls back to `JNI_CreateJavaVM`. */
+    val jliLibrary: String? = null,
     val source: String = "",
     val managed: Boolean = false,
     val sizeBytes: Long = 0,

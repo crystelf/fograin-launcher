@@ -328,6 +328,23 @@ pub(super) struct JavaRemoveRequest {
     pub id: String,
 }
 
+/// `runtime.pack.install` — installs one Android runtime pack.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RuntimePackInstallRequest {
+    pub(super) id: String,
+    /// Overrides `[android] pack_index_url` for an offline/mirror import.
+    #[serde(default)]
+    pub(super) index_url: Option<String>,
+}
+
+/// `runtime.pack.remove` — deletes an installed Android runtime pack.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RuntimePackRemoveRequest {
+    pub(super) id: String,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct LaunchStartRequest {
