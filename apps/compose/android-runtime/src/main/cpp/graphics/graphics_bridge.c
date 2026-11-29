@@ -10,7 +10,7 @@
 #include "log/log.h"
 
 JNIEXPORT jboolean JNICALL
-Java_com_fograin_launcher_runtime_GraphicsBridge_nativeCreateSurface(
+Java_com_fograin_launcher_runtime_GraphicsBridge_createSurface(
     JNIEnv *env, jclass clazz, jobject surface) {
     (void)clazz;
     if (surface == NULL) {
@@ -30,7 +30,7 @@ Java_com_fograin_launcher_runtime_GraphicsBridge_nativeCreateSurface(
 }
 
 JNIEXPORT void JNICALL
-Java_com_fograin_launcher_runtime_GraphicsBridge_nativeResize(JNIEnv *env,
+Java_com_fograin_launcher_runtime_GraphicsBridge_resize(JNIEnv *env,
                                                               jclass clazz,
                                                               jint width,
                                                               jint height) {
@@ -40,7 +40,7 @@ Java_com_fograin_launcher_runtime_GraphicsBridge_nativeResize(JNIEnv *env,
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_fograin_launcher_runtime_GraphicsBridge_nativeRenderClear(
+Java_com_fograin_launcher_runtime_GraphicsBridge_renderClear(
     JNIEnv *env, jclass clazz, jfloat red, jfloat green, jfloat blue,
     jfloat alpha) {
     (void)env;
@@ -50,7 +50,7 @@ Java_com_fograin_launcher_runtime_GraphicsBridge_nativeRenderClear(
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_fograin_launcher_runtime_GraphicsBridge_nativeSwap(JNIEnv *env,
+Java_com_fograin_launcher_runtime_GraphicsBridge_swap(JNIEnv *env,
                                                             jclass clazz) {
     (void)env;
     (void)clazz;
@@ -58,7 +58,7 @@ Java_com_fograin_launcher_runtime_GraphicsBridge_nativeSwap(JNIEnv *env,
 }
 
 JNIEXPORT void JNICALL
-Java_com_fograin_launcher_runtime_GraphicsBridge_nativeDestroySurface(
+Java_com_fograin_launcher_runtime_GraphicsBridge_destroySurface(
     JNIEnv *env, jclass clazz) {
     (void)env;
     (void)clazz;
@@ -66,7 +66,7 @@ Java_com_fograin_launcher_runtime_GraphicsBridge_nativeDestroySurface(
 }
 
 JNIEXPORT jobjectArray JNICALL
-Java_com_fograin_launcher_runtime_GraphicsBridge_nativeInfo(JNIEnv *env,
+Java_com_fograin_launcher_runtime_GraphicsBridge_info(JNIEnv *env,
                                                             jclass clazz) {
     (void)clazz;
     const char *values[4] = {

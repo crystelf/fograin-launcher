@@ -104,6 +104,7 @@ for abi in "${ABIS[@]}"; do
     APP_ABI="$abi" \
     APP_PLATFORM="android-$API_LEVEL" \
     APP_STL="c++_shared" \
+    APP_LDFLAGS="-Wl,-z,max-page-size=16384" \
     -j"$JOBS"
 
   built="$(find "$SRC/obj/local/$abi" -maxdepth 1 -type f -name '*.so' | head -1)"

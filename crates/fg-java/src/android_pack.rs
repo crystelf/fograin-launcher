@@ -18,7 +18,7 @@
 use std::{
     fs,
     io::Write as _,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::Arc,
 };
 
@@ -164,7 +164,10 @@ impl AndroidPackMarker {
     pub fn load(root: &Path, id: &str) -> Option<Self> {
         let bytes = fs::read(root.join("runtimes").join(id).join(ANDROID_PACK_MARKER)).ok()?;
         let marker: Self = serde_json::from_slice(&bytes).ok()?;
-        (marker.schema_version == ANDROID_PACK_MARKER_SCHEMA && marker.id == id).then_some(marker)
+        (marker.schema_version == ANDROID_PACK_MARKER_SCHEMA
+            && marker.id == id
+            && safe_relative(&marker.home))
+        .then_some(marker)
     }
 
     /// Directory containing the runtime (`release`, `lib/`).
@@ -425,7 +428,23 @@ fn validate_pack(pack: &AndroidPack) -> Result<()> {
             pack.id.clone(),
         ));
     }
+    if !safe_relative(pack.home.trim()) {
+        return Err(Error::with_detail(
+            ErrorKind::InvalidInput,
+            "error.java.android_pack_home",
+            format!("{}: {:?}", pack.id, pack.home),
+        ));
+    }
     Ok(())
+}
+
+/// Whether `home` is empty or a relative path that cannot leave the runtime.
+fn safe_relative(home: &str) -> bool {
+    let path = Path::new(home);
+    !path.is_absolute()
+        && !path
+            .components()
+            .any(|component| matches!(component, Component::ParentDir | Component::Prefix(_)))
 }
 
 /// Checks that `home` is a complete runtime and that its ABI matches `expected`.
@@ -702,6 +721,22 @@ mod tests {
             .install_from_archive(&pack, &archive)
             .expect_err("bad hash");
         assert_eq!(error.message_key, "error.java.android_pack_sha256");
+    }
+
+    #[test]
+    fn rejects_a_home_that_escapes_the_runtime() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let archive = directory.path().join("pack.zip");
+        runtime_zip(&archive, "aarch64");
+        for home in ["..", "../escape", "/absolute"] {
+            let mut pack = pack(&mut 0, JavaArch::Arm64);
+            pack.home = home.to_string();
+            pack.sha256 = sha256_file(&archive).expect("hash");
+            let error = manager(directory.path())
+                .install_from_archive(&pack, &archive)
+                .expect_err("unsafe home");
+            assert_eq!(error.message_key, "error.java.android_pack_home");
+        }
     }
 
     #[test]

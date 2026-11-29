@@ -171,6 +171,7 @@ class AndroidGameHost(
         startedAtMs = 0
         planFile?.delete()
         planFile = null
+        File(context.filesDir, RESULT_FILE).delete()
         if (resultPath != null) {
             File(resultPath).delete()
         }

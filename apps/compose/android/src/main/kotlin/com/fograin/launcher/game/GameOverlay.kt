@@ -18,10 +18,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -349,7 +351,8 @@ private fun ModalPanel(onDismiss: () -> Unit, content: @Composable androidx.comp
     ) {
         Surface(
             modifier = Modifier
-                .width(380.dp)
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 420.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -372,7 +375,7 @@ private fun stageLabel(stage: String): String = when (stage) {
     "game.stage.jvm" -> stringResource(Res.string.game_stage_jvm)
     "game.stage.graphics" -> stringResource(Res.string.game_stage_graphics)
     "game.stage.running" -> stringResource(Res.string.game_stage_running)
-    else -> stage
+    else -> ""
 }
 
 @Composable
@@ -385,5 +388,5 @@ private fun failureMessage(key: String): String = when (key) {
     "error.launch.exit_code" -> stringResource(Res.string.game_process_died)
     "error.game.graphics_unavailable", "error.game.graphics_lost" ->
         stringResource(Res.string.game_graphics_failed)
-    else -> key
+    else -> stringResource(Res.string.game_start_failed)
 }

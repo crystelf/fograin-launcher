@@ -46,7 +46,14 @@ class JavaActions(private val model: AppModel) {
             model.setState {
                 it.copy(
                     java = it.java.copy(
-                        runtimes = listed.runtimes,
+                        // Android packs have their own section and no
+                        // `bin/java`; listing them as JDKs would show a
+                        // duplicate, unlaunchable row.
+                        runtimes = if (it.gameCapabilities.embeddedRuntime) {
+                            listed.runtimes.filter { runtime -> runtime.kind != "android" }
+                        } else {
+                            listed.runtimes
+                        },
                         autoDownload = listed.autoDownload,
                         supported = listed.supported,
                         hostArch = listed.hostArch,

@@ -30,6 +30,8 @@ import com.fograin.launcher.platform.CoreLaunchPlanResponse
 import com.fograin.launcher.platform.CoreSessionResult
 import com.fograin.launcher.settings.ThemeMode
 import com.fograin.launcher.ui.theme.FograinTheme
+import org.jetbrains.compose.resources.ExperimentalResourceApi
+import org.jetbrains.compose.resources.setResourceReaderAndroidContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -43,6 +45,7 @@ import java.io.File
  * file written by `AndroidGameHost`, deletes it, and writes
  * `game-session-result.json` before finishing.
  */
+@OptIn(ExperimentalResourceApi::class)
 class GameActivity : ComponentActivity() {
 
     private val json = Json {
@@ -88,6 +91,10 @@ class GameActivity : ComponentActivity() {
         // `:game` is a separate process; the platform context and data root
         // must be installed before any shared component reads them.
         AndroidPlatform.install(this)
+        // Compose resources resolve their assets through a ContentProvider that
+        // Android only creates in the main process. Without this the overlay's
+        // `stringResource` throws `MissingResourceException` in `:game`.
+        setResourceReaderAndroidContext(applicationContext)
         AppRuntime.dataRoot = AndroidPlatform.installedDataRootOverride()
             ?: (getExternalFilesDir(null) ?: filesDir).absolutePath
         configureWindow()

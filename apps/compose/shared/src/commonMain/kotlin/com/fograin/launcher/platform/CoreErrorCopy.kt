@@ -57,8 +57,9 @@ internal fun coreErrorCopy(messageKey: String, detail: String?): String =
         "error.java.android_index_parse", "error.java.android_index_schema" ->
         "Android 运行时索引无法读取。"
         "error.java.android_pack_not_installed" -> "这个 Android 运行时尚未安装。"
-        "error.java.android_pack_url", "error.java.android_pack_id" ->
-        "Android 运行时索引项不完整。"
+        "error.java.android_pack_url", "error.java.android_pack_id",
+        "error.java.android_pack_home" ->
+        "Android 运行时索引项不完整或路径不安全。"
         "error.launch.exit_code" -> "游戏异常退出。请查看日志确认原因。"
         "error.task.cancelled" -> "任务已取消。"
         "error.task.failed" -> "任务执行失败，请查看详情。"
