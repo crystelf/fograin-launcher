@@ -951,4 +951,20 @@
     <string name="community_video_volume">Volume</string>
     <string name="community_video_gesture_hint">Tap to exit · Double-tap to pause · Swipe down to close</string>
     <string name="community_video_preparing">Preparing video…</string>
+    <string name="game_stage_plan">Preparing the launch plan…</string>
+    <string name="game_stage_jvm">Starting the Java runtime…</string>
+    <string name="game_stage_graphics">Initializing graphics…</string>
+    <string name="game_stage_running">Game running</string>
+    <string name="game_menu">Game menu</string>
+    <string name="game_instance">Instance</string>
+    <string name="game_renderer">Renderer</string>
+    <string name="game_log">Log</string>
+    <string name="game_exit">Quit game</string>
+    <string name="game_exit_title">Quit game?</string>
+    <string name="game_exit_message">Unsaved world progress will be lost.</string>
+    <string name="game_exit_cancel">Keep playing</string>
+    <string name="game_exit_confirm">Quit</string>
+    <string name="game_start_failed">Game failed to start</string>
+    <string name="game_runtime_unavailable">The game runtime is not connected yet.</string>
+    <string name="game_process_died">The game process ended unexpectedly. Check the log.</string>
 </resources>

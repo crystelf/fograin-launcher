@@ -951,4 +951,20 @@
     <string name="community_video_volume">音量</string>
     <string name="community_video_gesture_hint">輕點退出 · 雙擊暫停 · 下滑關閉</string>
     <string name="community_video_preparing">正在準備影片…</string>
+    <string name="game_stage_plan">正在準備啟動計畫…</string>
+    <string name="game_stage_jvm">正在啟動 Java 虛擬機…</string>
+    <string name="game_stage_graphics">正在初始化圖形…</string>
+    <string name="game_stage_running">遊戲執行中</string>
+    <string name="game_menu">遊戲選單</string>
+    <string name="game_instance">實例</string>
+    <string name="game_renderer">渲染器</string>
+    <string name="game_log">日誌</string>
+    <string name="game_exit">結束遊戲</string>
+    <string name="game_exit_title">結束遊戲？</string>
+    <string name="game_exit_message">未儲存的世界進度會遺失。</string>
+    <string name="game_exit_cancel">繼續遊戲</string>
+    <string name="game_exit_confirm">結束</string>
+    <string name="game_start_failed">遊戲啟動失敗</string>
+    <string name="game_runtime_unavailable">遊戲執行階段尚未接通，無法啟動。</string>
+    <string name="game_process_died">遊戲程序意外結束，請查看日誌。</string>
 </resources>

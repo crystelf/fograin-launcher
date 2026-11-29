@@ -12,6 +12,8 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:enableOnBackInvokedCallback="true"
+        android:largeHeap="true"
+        android:isGame="true"
         android:theme="@style/Theme.Fograin">
         <activity
             android:name=".MainActivity"
@@ -23,6 +25,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The embedded JVM runs in its own process: a native crash, OOM or
+             System.exit only kills `:game`, while the launcher (downloads,
+             tasks, settings) stays alive. No intent filter, so it is not
+             exported. -->
+        <activity
+            android:name=".GameActivity"
+            android:process=":game"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|keyboard|navigation|uiMode"
+            android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- Shares an instance folder with a file manager for the "open
              instance directory" action. -->

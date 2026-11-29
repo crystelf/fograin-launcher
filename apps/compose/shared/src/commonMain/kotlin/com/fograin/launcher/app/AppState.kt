@@ -44,6 +44,7 @@ import com.fograin.launcher.platform.CoreSettings
 import com.fograin.launcher.platform.CoreVersionEntry
 import com.fograin.launcher.platform.ReleaseInfo
 import com.fograin.launcher.platform.CoreWorld
+import com.fograin.launcher.platform.GameCapabilities
 import com.fograin.launcher.platform.CoreWorldBackup
 import com.fograin.launcher.platform.CoreYggdrasilProfile
 import com.fograin.launcher.settings.AccentPreference
@@ -694,6 +695,12 @@ data class AppUiState(
     val homeFilter: HomeFilter = HomeFilter.RECENT,
     val sessionRunning: Boolean = false,
     val isSessionLoading: Boolean = false,
+    /** What the injected [com.fograin.launcher.platform.GameHost] can do. */
+    val gameCapabilities: GameCapabilities = GameCapabilities(),
+    /** i18n key of the current session stage (`game.stage.*`), or `null`. */
+    val gameStage: String? = null,
+    /** Log file of the running/last Android session, for the HUD. */
+    val gameLogPath: String? = null,
     val isInitialLoading: Boolean = true,
     val notice: Notice? = null,
     val alert: AppAlert? = null,

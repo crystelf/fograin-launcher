@@ -1,0 +1,245 @@
+package com.fograin.launcher.game
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.activity.result.ActivityResultLauncher
+import com.fograin.launcher.GameActivity
+import com.fograin.launcher.platform.CoreClient
+import com.fograin.launcher.platform.CoreException
+import com.fograin.launcher.platform.CoreLaunchPlanResponse
+import com.fograin.launcher.platform.CoreSessionResult
+import com.fograin.launcher.platform.GameCapabilities
+import com.fograin.launcher.platform.GameHost
+import com.fograin.launcher.platform.GameSessionState
+import com.fograin.launcher.platform.GameStartRequest
+import com.fograin.launcher.platform.decode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.io.File
+
+/**
+ * Android game host.
+ *
+ * Builds a launch plan in the launcher process, writes it to a private file
+ * (`MODE_PRIVATE`, i.e. `0600`), and starts [GameActivity] in the `:game`
+ * process. The activity deletes the plan after reading it and writes
+ * `game-session-result.json`; the launcher reports that result with
+ * `session.report` and clears the file.
+ *
+ * The plan file is the process boundary: no Binder, no `CoreClient` in
+ * `:game`, and a JVM crash cannot take the launcher down with it.
+ */
+class AndroidGameHost(
+    private val context: Context,
+    private val core: CoreClient,
+) : GameHost {
+    override val capabilities: GameCapabilities = GameCapabilities(
+        embeddedRuntime = true,
+        rendererSelection = true,
+        touchControls = true,
+        inGameSettings = true,
+    )
+
+    private val mutableSessions = MutableStateFlow<GameSessionState>(GameSessionState.Idle)
+    override val sessions: StateFlow<GameSessionState> = mutableSessions.asStateFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private var launcher: ActivityResultLauncher<Intent>? = null
+    private var runningInstanceId: String? = null
+    private var startedAtMs: Long = 0
+    private var planFile: File? = null
+
+    /** Registers the Activity Result launcher owned by `MainActivity`. */
+    fun attachLauncher(launcher: ActivityResultLauncher<Intent>) {
+        this.launcher = launcher
+    }
+
+    /** Drops the launcher when the activity is destroyed. */
+    fun detachLauncher() {
+        launcher = null
+    }
+
+    override suspend fun start(request: GameStartRequest) {
+        if (runningInstanceId != null) {
+            throw CoreException(
+                "conflict",
+                "error.launch.already_running",
+                "a game session is already running",
+            )
+        }
+        mutableSessions.value = GameSessionState.Preparing(request.instanceId, STAGE_PLAN)
+        val response = try {
+            val payload = core.rpc(
+                "launch.plan",
+                buildJsonObject {
+                    put("instanceId", request.instanceId)
+                    request.accountId?.let { put("accountId", it) }
+                    request.renderer?.let { put("renderer", it) }
+                    put("apiLevel", Build.VERSION.SDK_INT)
+                    put("arch", deviceArch())
+                },
+            )
+            payload.decode<CoreLaunchPlanResponse>()
+        } catch (error: Throwable) {
+            val messageKey = (error as? CoreException)?.payload?.messageKey
+                ?: "error.launch.plan_failed"
+            mutableSessions.value = GameSessionState.Failed(
+                instanceId = request.instanceId,
+                messageKey = messageKey,
+                detail = error.message,
+            )
+            throw error
+        }
+        val file = writePlan(response)
+        planFile = file
+        runningInstanceId = request.instanceId
+        startedAtMs = System.currentTimeMillis()
+        mutableSessions.value = GameSessionState.Starting(
+            instanceId = request.instanceId,
+            stage = STAGE_JVM,
+            logPath = response.plan.logFile,
+        )
+        val intent = Intent(context, GameActivity::class.java).apply {
+            putExtra(GameActivity.EXTRA_PLAN_PATH, file.absolutePath)
+            putExtra(GameActivity.EXTRA_INSTANCE_ID, request.instanceId)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val attached = launcher
+        if (attached != null) {
+            attached.launch(intent)
+        } else {
+            context.startActivity(intent)
+        }
+    }
+
+    override suspend fun stop(): Boolean {
+        if (runningInstanceId == null) return false
+        context.sendBroadcast(
+            Intent(GameActivity.ACTION_STOP).setPackage(context.packageName),
+        )
+        return true
+    }
+
+    override fun acknowledgeResult() {
+        mutableSessions.value = GameSessionState.Idle
+    }
+
+    /**
+     * Called from the Activity Result callback.
+     *
+     * A missing result file means the `:game` process was killed (OOM, native
+     * crash, user swipe); that is reported as a failure instead of a silent
+     * exit so the launcher can offer the log.
+     */
+    fun onSessionResult(resultCode: Int, data: Intent?) {
+        val instanceId = runningInstanceId
+            ?: data?.getStringExtra(GameActivity.EXTRA_INSTANCE_ID)
+            ?: return
+        val resultPath = data?.getStringExtra(GameActivity.EXTRA_RESULT_PATH)
+        val result = readResult(resultPath)
+        val playSeconds = result?.playSeconds
+            ?: ((System.currentTimeMillis() - startedAtMs) / 1000).coerceAtLeast(0)
+        runningInstanceId = null
+        startedAtMs = 0
+        planFile?.delete()
+        planFile = null
+        if (resultPath != null) {
+            File(resultPath).delete()
+        }
+
+        scope.launch {
+            try {
+                core.rpc(
+                    "session.report",
+                    buildJsonObject {
+                        put("instanceId", instanceId)
+                        put("exitCode", result?.exitCode ?: if (resultCode == android.app.Activity.RESULT_OK) 0 else -1)
+                        put("playSeconds", playSeconds)
+                        result?.logPath?.let { put("logPath", it) }
+                        result?.renderer?.let { put("renderer", it) }
+                    },
+                )
+            } catch (error: Throwable) {
+                // Recording is best-effort; the session state below still
+                // updates the UI and the log stays on disk.
+            }
+            val failureKey = result?.messageKey
+            mutableSessions.value = when {
+                failureKey != null -> GameSessionState.Failed(
+                    instanceId = instanceId,
+                    messageKey = failureKey,
+                    detail = result.detail,
+                    logPath = result.logPath,
+                )
+                result == null -> GameSessionState.Failed(
+                    instanceId = instanceId,
+                    messageKey = "error.launch.game_process_died",
+                    detail = "game-session-result.json was not written",
+                )
+                else -> GameSessionState.Exited(
+                    instanceId = instanceId,
+                    code = result.exitCode,
+                    playSeconds = playSeconds,
+                    logPath = result.logPath,
+                )
+            }
+        }
+    }
+
+    private fun writePlan(response: CoreLaunchPlanResponse): File {
+        val file = File(context.filesDir, PLAN_FILE)
+        // `MODE_PRIVATE` creates the file with 0600: it contains the account
+        // access token and must not be world-readable.
+        context.openFileOutput(PLAN_FILE, Context.MODE_PRIVATE).use { output ->
+            output.write(json.encodeToString(response).toByteArray(Charsets.UTF_8))
+        }
+        return file
+    }
+
+    private fun readResult(path: String?): CoreSessionResult? {
+        val file = path?.let(::File) ?: File(context.filesDir, RESULT_FILE)
+        return try {
+            if (!file.isFile) return null
+            json.decodeFromString<CoreSessionResult>(file.readText())
+        } catch (error: Throwable) {
+            null
+        }
+    }
+
+    /** Rust `JavaArch::parse` spelling, not the Play Store ABI name. */
+    private fun deviceArch(): String {
+        val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: return "unknown"
+        return when (abi) {
+            "arm64-v8a" -> "arm64"
+            "x86_64" -> "x86_64"
+            "armeabi-v7a" -> "arm"
+            "x86" -> "x86"
+            else -> abi
+        }
+    }
+
+    companion object {
+        /** Plan file inside the app's private `filesDir`. */
+        const val PLAN_FILE = "game-plan.json"
+        /** Result file written by `GameActivity` before it finishes. */
+        const val RESULT_FILE = "game-session-result.json"
+        const val STAGE_PLAN = "game.stage.plan"
+        const val STAGE_JVM = "game.stage.jvm"
+    }
+}

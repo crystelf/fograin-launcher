@@ -827,3 +827,52 @@ fun JsonObject.stringRows(key: String): List<String> =
     (this[key] as? JsonArray)
         ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { value -> value !is JsonNull }?.contentOrNull }
         .orEmpty()
+
+/** `launch.plan` response: a resolved plan, not a running process. */
+@Serializable
+data class CoreLaunchPlan(
+    val schema: Int = 1,
+    /** `desktop` or `android`. */
+    val platform: String = "desktop",
+    val instanceId: String = "",
+    val javaHome: String = "",
+    /** Android: `lib/server/libjvm.so`. */
+    val jvmLibrary: String? = null,
+    /** Android: `lib/libjli.so`; absent falls back to `JNI_CreateJavaVM`. */
+    val jliLibrary: String? = null,
+    /** Desktop: `bin/java`; `null` on Android. */
+    val program: String? = null,
+    val jvmArgs: List<String> = emptyList(),
+    val mainClass: String = "",
+    val gameArgs: List<String> = emptyList(),
+    val env: Map<String, String> = emptyMap(),
+    val classpath: List<String> = emptyList(),
+    val nativesDir: String = "",
+    val assetsDir: String = "",
+    val gameDir: String = "",
+    val logFile: String = "",
+    val renderer: String? = null,
+)
+
+/** `launch.plan` envelope. */
+@Serializable
+data class CoreLaunchPlanResponse(
+    val plan: CoreLaunchPlan = CoreLaunchPlan(),
+    val warnings: List<String> = emptyList(),
+)
+
+/**
+ * Result written by `GameActivity` and reported with `session.report`.
+ *
+ * `messageKey` is set only for a failed start; a normal exit uses `exitCode`.
+ */
+@Serializable
+data class CoreSessionResult(
+    val instanceId: String = "",
+    val exitCode: Int? = null,
+    val playSeconds: Long = 0,
+    val logPath: String? = null,
+    val renderer: String? = null,
+    val messageKey: String? = null,
+    val detail: String? = null,
+)

@@ -1,0 +1,218 @@
+package com.fograin.launcher
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ActivityInfo
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.fograin.launcher.game.GameOverlay
+import com.fograin.launcher.game.GameRuntime
+import com.fograin.launcher.game.UnavailableGameRuntime
+import com.fograin.launcher.platform.AndroidPlatform
+import com.fograin.launcher.platform.AppRuntime
+import com.fograin.launcher.platform.CoreLaunchPlan
+import com.fograin.launcher.platform.CoreLaunchPlanResponse
+import com.fograin.launcher.platform.CoreSessionResult
+import com.fograin.launcher.settings.ThemeMode
+import com.fograin.launcher.ui.theme.FograinTheme
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+
+/**
+ * Full-screen game surface, hosted in its own `:game` process.
+ *
+ * The process boundary is deliberate: a `System.exit`, native crash or OOM in
+ * the embedded JVM kills only this process, while the launcher (and its
+ * downloads, tasks and settings) keeps running. The activity reads the plan
+ * file written by `AndroidGameHost`, deletes it, and writes
+ * `game-session-result.json` before finishing.
+ */
+class GameActivity : ComponentActivity() {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+    private var plan: CoreLaunchPlan? = null
+    private var stage by mutableStateOf(STAGE_PLAN)
+    private var failureKey by mutableStateOf<String?>(null)
+    private var failureDetail by mutableStateOf<String?>(null)
+    private var ready by mutableStateOf(false)
+    private var finished = false
+    private var startedAtMs = 0L
+    private val runtime: GameRuntime = UnavailableGameRuntime
+
+    private val stopReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_STOP) {
+                runtime.stop()
+                finishGame()
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // `:game` is a separate process; the platform context and data root
+        // must be installed before any shared component reads them.
+        AndroidPlatform.install(this)
+        AppRuntime.dataRoot = AndroidPlatform.installedDataRootOverride()
+            ?: (getExternalFilesDir(null) ?: filesDir).absolutePath
+        configureWindow()
+        startedAtMs = System.currentTimeMillis()
+        plan = readPlan(intent.getStringExtra(EXTRA_PLAN_PATH))
+
+        setContent {
+            FograinTheme(themeMode = ThemeMode.DARK, accent = "auto") {
+                BackHandler { if (!finished) showExitRequested = true }
+                GameOverlay(
+                    plan = plan,
+                    stage = stage,
+                    failureKey = failureKey,
+                    failureDetail = failureDetail,
+                    ready = ready,
+                    exitRequested = showExitRequested,
+                    onCancelExit = { showExitRequested = false },
+                    onConfirmExit = {
+                        showExitRequested = false
+                        runtime.stop()
+                        finishGame()
+                    },
+                    onSurfaceReady = { stage = STAGE_GRAPHICS },
+                )
+            }
+        }
+
+        // A plan that cannot be read is a launcher bug, not a game crash; the
+        // error is reported through the same result file so the host can show
+        // it with a recovery action.
+        if (plan == null) {
+            failureKey = "error.launch.plan_missing"
+            failureDetail = intent.getStringExtra(EXTRA_PLAN_PATH)
+        } else {
+            runtime.start(
+                plan = requireNotNull(plan),
+                listener = object : GameRuntime.Listener {
+                    override fun onStage(stage: String) {
+                        this@GameActivity.stage = stage
+                    }
+
+                    override fun onReady() {
+                        ready = true
+                        stage = STAGE_RUNNING
+                    }
+
+                    override fun onFailure(messageKey: String, detail: String?) {
+                        failureKey = messageKey
+                        failureDetail = detail
+                    }
+                },
+            )
+        }
+    }
+
+    /** Set by [BackHandler]; kept outside composition to avoid local state. */
+    private var showExitRequested by mutableStateOf(false)
+
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(
+            this,
+            stopReceiver,
+            IntentFilter(ACTION_STOP),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    override fun onStop() {
+        try {
+            unregisterReceiver(stopReceiver)
+        } catch (error: IllegalArgumentException) {
+            // Already unregistered by a duplicate stop; binding is idempotent.
+        }
+        super.onStop()
+    }
+
+    private fun configureWindow() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
+
+    private fun readPlan(path: String?): CoreLaunchPlan? {
+        val file = path?.let(::File) ?: File(filesDir, PLAN_FILE)
+        return try {
+            if (!file.isFile) return null
+            val response = json.decodeFromString<CoreLaunchPlanResponse>(file.readText())
+            response.plan
+        } catch (error: Throwable) {
+            null
+        } finally {
+            // The plan contains the account token; it is single-use.
+            file.delete()
+        }
+    }
+
+    private fun finishGame() {
+        if (finished) return
+        finished = true
+        val instanceId = intent.getStringExtra(EXTRA_INSTANCE_ID)
+            ?: plan?.instanceId
+            ?: ""
+        val result = CoreSessionResult(
+            instanceId = instanceId,
+            exitCode = if (failureKey == null) 0 else -1,
+            playSeconds = ((System.currentTimeMillis() - startedAtMs) / 1000).coerceAtLeast(0),
+            logPath = plan?.logFile,
+            renderer = plan?.renderer,
+            messageKey = failureKey,
+            detail = failureDetail,
+        )
+        val file = File(filesDir, RESULT_FILE)
+        file.writeText(json.encodeToString(result))
+        setResult(
+            RESULT_OK,
+            Intent().putExtra(EXTRA_RESULT_PATH, file.absolutePath),
+        )
+        finish()
+    }
+
+    companion object {
+        const val EXTRA_PLAN_PATH = "com.fograin.launcher.extra.PLAN_PATH"
+        const val EXTRA_INSTANCE_ID = "com.fograin.launcher.extra.INSTANCE_ID"
+        const val EXTRA_RESULT_PATH = "com.fograin.launcher.extra.RESULT_PATH"
+        const val ACTION_STOP = "com.fograin.launcher.action.STOP_GAME"
+        private const val PLAN_FILE = "game-plan.json"
+        private const val RESULT_FILE = "game-session-result.json"
+
+        internal const val STAGE_PLAN = "game.stage.plan"
+        internal const val STAGE_GRAPHICS = "game.stage.graphics"
+        internal const val STAGE_RUNNING = "game.stage.running"
+    }
+}

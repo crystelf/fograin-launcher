@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.graphics.toArgb
+import com.fograin.launcher.game.AndroidGameHost
 import com.fograin.launcher.generated.FograinTokens
 import com.fograin.launcher.platform.AndroidPlatform
 import com.fograin.launcher.platform.AppRuntime
@@ -38,6 +39,20 @@ class MainActivity : ComponentActivity() {
             AndroidPlatform.onSavePicked(uri)
         }
 
+    /**
+     * Game session launcher. The game runs in the `:game` process, so the
+     * launcher only sees the activity result (or its absence when the process
+     * was killed) and reports it to the core.
+     */
+    private lateinit var gameHost: AndroidGameHost
+
+    private val gameLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (::gameHost.isInitialized) {
+                gameHost.onSessionResult(result.resultCode, result.data)
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -51,6 +66,9 @@ class MainActivity : ComponentActivity() {
         AppRuntime.dataRoot = AndroidPlatform.installedDataRootOverride()
             ?: (getExternalFilesDir(null) ?: filesDir).absolutePath
         val core = createCoreClient()
+        gameHost = AndroidGameHost(applicationContext, core).apply {
+            attachLauncher(gameLauncher)
+        }
 
         // Paint the starting window with the stored theme so a dark user never
         // sees a white flash before the first Compose frame.
@@ -69,7 +87,14 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         setContent {
-            App(core = core, checkForUpdates = true)
+            App(core = core, checkForUpdates = true, gameHost = gameHost)
         }
+    }
+
+    override fun onDestroy() {
+        if (::gameHost.isInitialized) {
+            gameHost.detachLauncher()
+        }
+        super.onDestroy()
     }
 }

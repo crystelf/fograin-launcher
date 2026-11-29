@@ -18,6 +18,8 @@ import com.fograin.launcher.platform.CoreJavaList
 import com.fograin.launcher.platform.CoreNetworkSettings
 import com.fograin.launcher.platform.CoreTaskRow
 import com.fograin.launcher.platform.CoreWorldBackup
+import com.fograin.launcher.platform.GameHost
+import com.fograin.launcher.platform.NoopGameHost
 import com.fograin.launcher.platform.PlatformServices
 import com.fograin.launcher.platform.ReleaseInfo
 import com.fograin.launcher.platform.decode
@@ -39,6 +41,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -61,6 +64,12 @@ class AppModel internal constructor(
     internal val core: CoreClient,
     internal val platform: PlatformServices,
     internal val scope: CoroutineScope,
+    /**
+     * Shell-provided session entry point. Desktop spawns a `java` child,
+     * Android boots an embedded JVM in `:game`; the UI only sees this
+     * interface and its [GameHost.sessions] flow.
+     */
+    internal val gameHost: GameHost,
 ) {
     companion object {
         private const val TAG = "AppModel"
@@ -74,7 +83,8 @@ class AppModel internal constructor(
             core: CoreClient,
             platform: PlatformServices = platformServices(),
             scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
-        ): AppModel = AppModel(core, platform, scope)
+            gameHost: GameHost = NoopGameHost,
+        ): AppModel = AppModel(core, platform, scope, gameHost)
     }
 
     val library = LibraryActions(this)
@@ -128,6 +138,7 @@ class AppModel internal constructor(
                 deviceText = platform.deviceInfo.deviceText,
                 socText = platform.deviceInfo.socText,
                 cpuCount = platform.deviceInfo.cpuCount,
+                gameCapabilities = gameHost.capabilities,
             ),
         )
         state = _state.asStateFlow()
@@ -137,6 +148,9 @@ class AppModel internal constructor(
         // a loading spinner in the middle of the entrance animation.
         scope.launch { settings.load() }
         scope.launch { community.restore() }
+        // Android sessions live in `:game`; desktop keeps using the core's
+        // `game.*` events, so this flow stays idle there.
+        scope.launch { gameHost.sessions.collect { launch.onSessionState(it) } }
         startEventPump()
 
         core.initError?.let { showNotice(it, Notice.Tone.WARNING) }

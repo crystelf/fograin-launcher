@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.fograin.launcher.app.AppModel
 import com.fograin.launcher.platform.CoreClient
+import com.fograin.launcher.platform.GameHost
+import com.fograin.launcher.platform.NoopGameHost
 import com.fograin.launcher.platform.platformServices
 import com.fograin.launcher.ui.FograinApp
 import com.fograin.launcher.ui.components.LocalPageHeaderTopInset
@@ -43,10 +45,17 @@ fun App(
      * never touch the network.
      */
     checkForUpdates: Boolean = false,
+    /**
+     * Session entry point. Android injects the embedded-runtime host; desktop
+     * creates its own [AppModel] through the other overload.
+     */
+    gameHost: GameHost = NoopGameHost,
 ) {
     val platform = remember { platformServices() }
     val scope = rememberCoroutineScope()
-    val model = remember(core) { AppModel.create(core = core, platform = platform, scope = scope) }
+    val model = remember(core, gameHost) {
+        AppModel.create(core = core, platform = platform, scope = scope, gameHost = gameHost)
+    }
     LaunchedEffect(model, checkForUpdates) {
         if (checkForUpdates) model.checkForUpdates(initial = true)
     }

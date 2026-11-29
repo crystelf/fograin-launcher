@@ -40,6 +40,23 @@ internal fun coreErrorCopy(messageKey: String, detail: String?): String =
         "error.instance.delete_running" -> "游戏正在运行，退出后才能删除实例。"
         "error.instance.version_mismatch" -> "这个实例的游戏版本与下载版本不一致。"
         "error.launch.already_running" -> "已经有一个游戏在运行了。"
+        "error.launch.android_requires_plan" -> "Android 上没有可执行的 java，请通过嵌入式运行时启动游戏。"
+        "error.launch.jvm_library" -> "Android 运行时缺少 libjvm.so，请重新下载运行时。"
+        "error.launch.native_library" -> "Android 运行时的原生库目录不存在，请重新下载运行时。"
+        "error.launch.plan_failed" -> "无法生成启动计划，请确认实例已经安装完成。"
+        "error.launch.game_process_died" -> "游戏进程意外结束，请查看日志。"
+        "error.game.runtime_unavailable" -> "游戏运行时尚未接通，无法启动。"
+        "error.java.android_index_unset" -> "还没有配置 Android 运行时索引地址，请在 Java 运行时页设置。"
+        "error.java.android_pack_missing" -> "索引中没有适合当前设备的 Android 运行时。"
+        "error.java.android_pack_sha256" -> "Android 运行时索引的校验值格式不正确。"
+        "error.java.android_pack_zip", "error.java.android_pack_release",
+        "error.java.android_pack_jvm" -> "Android 运行时压缩包不完整或已损坏。"
+        "error.java.android_pack_arch" -> "这个 Android 运行时的架构与设备不匹配。"
+        "error.java.android_index_parse", "error.java.android_index_schema" ->
+        "Android 运行时索引无法读取。"
+        "error.java.android_pack_not_installed" -> "这个 Android 运行时尚未安装。"
+        "error.java.android_pack_url", "error.java.android_pack_id" ->
+        "Android 运行时索引项不完整。"
         "error.launch.exit_code" -> "游戏异常退出。请查看日志确认原因。"
         "error.task.cancelled" -> "任务已取消。"
         "error.task.failed" -> "任务执行失败，请查看详情。"

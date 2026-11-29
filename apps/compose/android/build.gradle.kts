@@ -77,8 +77,10 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        // `:shared` is compiled for toolchain 21; Kotlin inline functions
+        // cannot be inlined into older bytecode, so both modules must agree.
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     packaging {
@@ -96,4 +98,14 @@ dependencies {
     // Android-only embedded JVM/EGL runtime. Never add this to `:desktop`.
     implementation(project(":android-runtime"))
     implementation(libs.androidx.activity.compose)
+    // The game overlay reuses the shared theme/components and the generated
+    // composeResources strings; `implementation` deps of `:shared` are not on
+    // this module's compile classpath.
+    implementation(libs.compose.runtime)
+    implementation(libs.compose.foundation)
+    implementation(libs.compose.material3)
+    implementation(libs.compose.components.resources)
+    implementation(libs.compose.material.icons.extended)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.kotlinx.coroutines.android)
 }

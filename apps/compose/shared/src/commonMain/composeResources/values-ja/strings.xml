@@ -951,4 +951,20 @@
     <string name="community_video_volume">音量</string>
     <string name="community_video_gesture_hint">タップで終了・ダブルタップで一時停止・下スワイプで閉じる</string>
     <string name="community_video_preparing">動画を準備しています…</string>
+    <string name="game_stage_plan">起動プランを準備しています…</string>
+    <string name="game_stage_jvm">Java ランタイムを起動しています…</string>
+    <string name="game_stage_graphics">グラフィックを初期化しています…</string>
+    <string name="game_stage_running">ゲーム実行中</string>
+    <string name="game_menu">ゲームメニュー</string>
+    <string name="game_instance">インスタンス</string>
+    <string name="game_renderer">レンダラー</string>
+    <string name="game_log">ログ</string>
+    <string name="game_exit">ゲームを終了</string>
+    <string name="game_exit_title">ゲームを終了しますか？</string>
+    <string name="game_exit_message">保存されていないワールドの進行状況は失われます。</string>
+    <string name="game_exit_cancel">ゲームを続ける</string>
+    <string name="game_exit_confirm">終了</string>
+    <string name="game_start_failed">ゲームを起動できませんでした</string>
+    <string name="game_runtime_unavailable">ゲームランタイムがまだ接続されていません。</string>
+    <string name="game_process_died">ゲームプロセスが予期せず終了しました。ログを確認してください。</string>
 </resources>
