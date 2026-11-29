@@ -761,6 +761,28 @@ impl ResolvedVersion {
         Ok(resolved)
     }
 
+    /// Resolves the library list for `context`, applying Android filtering.
+    ///
+    /// Android has no desktop LWJGL natives: `org.lwjgl*` artifacts are
+    /// replaced by the runtime module's Android LWJGL jar, and `natives-*`
+    /// classifiers can never be loaded. Everything else (Gson, authlib, ASM,
+    /// mixins, …) stays, so an instance directory is shared between the
+    /// desktop and Android hosts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Parse`] for a malformed library coordinate.
+    pub fn libraries_for(&self, context: &RuleContext) -> Result<Vec<ResolvedLibrary>> {
+        let libraries = self.libraries(context)?;
+        if !context.platform.is_android() {
+            return Ok(libraries);
+        }
+        Ok(libraries
+            .into_iter()
+            .filter(|library| !android_excludes(library))
+            .collect())
+    }
+
     /// Classpath entries in launch order, with duplicate `group:artifact`
     /// coordinates collapsed (loader/child libraries win, because merge keeps
     /// them in front).
@@ -776,6 +798,22 @@ impl ResolvedVersion {
             .filter(|library| seen.insert(library.coordinate.classpath_key()))
             .collect()
     }
+}
+
+/// Whether a resolved library must be skipped on Android.
+///
+/// LWJGL is not just a native library: the desktop jars contain JNI bindings
+/// that resolve to `glfw`/`openal` symbols Android does not have. Keeping them
+/// on the classpath would shadow the Android build and fail at class load, so
+/// every `org.lwjgl*` artifact is replaced wholesale.
+fn android_excludes(library: &ResolvedLibrary) -> bool {
+    if matches!(library.kind, LibraryKind::Native { .. }) {
+        return true;
+    }
+    matches!(
+        library.coordinate.group.as_str(),
+        "org.lwjgl" | "org.lwjgl.lwjgl"
+    )
 }
 
 fn select_modern_natives(
@@ -1387,6 +1425,71 @@ mod tests {
                 .expect("version")
                 .major,
             8
+        );
+    }
+
+    #[test]
+    fn android_drops_desktop_lwjgl_but_keeps_the_rest() {
+        let version = resolve_chain(&[fixture("1.20.1")]).expect("resolve");
+        let android = RuleContext::android(34, JavaArch::Arm64);
+        let libraries = version.libraries_for(&android).expect("libraries");
+
+        assert!(
+            libraries
+                .iter()
+                .all(|library| !matches!(library.kind, LibraryKind::Native { .. })),
+            "desktop natives must never be extracted on Android"
+        );
+        assert!(
+            libraries
+                .iter()
+                .all(|library| !library.coordinate.group.starts_with("org.lwjgl")),
+            "desktop LWJGL jars must be replaced by the Android runtime jar"
+        );
+        assert!(
+            libraries.iter().all(|library| !library
+                .coordinate
+                .classifier
+                .as_deref()
+                .is_some_and(|classifier| classifier.starts_with("natives-"))),
+            "modern desktop natives must not be put on the Android classpath"
+        );
+        // Non-LWJGL libraries still resolve, so the instance directory and the
+        // download file set do not change between hosts.
+        assert!(
+            libraries
+                .iter()
+                .any(|library| library.coordinate.group == "com.google.code.gson"),
+            "unrelated libraries must stay"
+        );
+    }
+
+    #[test]
+    fn desktop_keeps_lwjgl_and_natives() {
+        let modern = resolve_chain(&[fixture("1.20.1")]).expect("resolve");
+        let desktop = context("linux", JavaArch::X86_64);
+        let libraries = modern.libraries_for(&desktop).expect("libraries");
+        assert!(
+            libraries
+                .iter()
+                .any(|library| library.coordinate.group == "org.lwjgl")
+        );
+        assert!(
+            libraries.iter().any(|library| library
+                .coordinate
+                .classifier
+                .as_deref()
+                .is_some_and(|classifier| classifier.starts_with("natives-"))),
+            "1.19+ keeps the modern natives jar on the desktop classpath"
+        );
+
+        // 1.18 and older use the legacy `natives` map, extracted before launch.
+        let legacy = resolve_chain(&[fixture("1.7.10")]).expect("resolve");
+        let libraries = legacy.libraries_for(&desktop).expect("libraries");
+        assert!(
+            libraries
+                .iter()
+                .any(|library| matches!(library.kind, LibraryKind::Native { .. }))
         );
     }
 }

@@ -29,6 +29,6 @@ pub use matching::{
 };
 pub use probe::ProbeInfo;
 pub use runtime::{
-    JavaArch, JavaRuntime, JavaSource, JavaVersion, Release, detect_arch_bytes, detect_binary_arch,
-    executable_in,
+    JavaArch, JavaRuntime, JavaSource, JavaVersion, Release, android_jli_library,
+    android_jvm_library, detect_arch_bytes, detect_binary_arch, executable_in,
 };

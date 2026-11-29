@@ -259,6 +259,37 @@ pub fn executable_in(home: &Path) -> Option<PathBuf> {
     executable.is_file().then_some(executable)
 }
 
+/// `libjvm.so` of an Android runtime pack.
+///
+/// Android OpenJDK builds use the standard Linux layout (`lib/server/libjvm.so`)
+/// but some vendors keep a per-architecture `lib/<arch>/server` directory.
+/// Both are accepted; the caller only `dlopen`s the result.
+#[must_use]
+pub fn android_jvm_library(home: &Path) -> Option<PathBuf> {
+    let candidates = [
+        home.join("lib").join("server").join("libjvm.so"),
+        home.join("lib")
+            .join("aarch64")
+            .join("server")
+            .join("libjvm.so"),
+        home.join("lib")
+            .join("amd64")
+            .join("server")
+            .join("libjvm.so"),
+    ];
+    candidates.into_iter().find(|candidate| candidate.is_file())
+}
+
+/// `libjli.so` of an Android runtime pack.
+///
+/// When it is missing the native launcher falls back to `JNI_CreateJavaVM`;
+/// the plan records `None` instead of failing the launch.
+#[must_use]
+pub fn android_jli_library(home: &Path) -> Option<PathBuf> {
+    let path = home.join("lib").join("libjli.so");
+    path.is_file().then_some(path)
+}
+
 /// Parsed `release` file (§8.1).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Release {
@@ -497,5 +528,39 @@ mod tests {
         std::fs::write(home.join("bin").join(name), b"binary").expect("java");
         assert!(executable_in(&home).is_some());
         assert!(executable_in(directory.path()).is_none());
+    }
+
+    #[test]
+    fn finds_android_jvm_and_jli_libraries() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let home = directory.path().join("android-jre");
+        std::fs::create_dir_all(home.join("lib/server")).expect("lib");
+        std::fs::write(home.join("lib/server/libjvm.so"), b"jvm").expect("jvm");
+        std::fs::write(home.join("lib/libjli.so"), b"jli").expect("jli");
+
+        assert_eq!(
+            android_jvm_library(&home),
+            Some(home.join("lib/server/libjvm.so"))
+        );
+        assert_eq!(android_jli_library(&home), Some(home.join("lib/libjli.so")));
+
+        // A desktop JDK has no libjvm.so and must not be mistaken for a pack.
+        let desktop = directory.path().join("jdk");
+        std::fs::create_dir_all(desktop.join("bin")).expect("bin");
+        std::fs::write(desktop.join("bin/java"), b"binary").expect("java");
+        assert!(android_jvm_library(&desktop).is_none());
+        assert!(android_jli_library(&desktop).is_none());
+    }
+
+    #[test]
+    fn accepts_a_per_architecture_android_layout() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let home = directory.path().join("android-jre");
+        std::fs::create_dir_all(home.join("lib/aarch64/server")).expect("lib");
+        std::fs::write(home.join("lib/aarch64/server/libjvm.so"), b"jvm").expect("jvm");
+        assert_eq!(
+            android_jvm_library(&home),
+            Some(home.join("lib/aarch64/server/libjvm.so"))
+        );
     }
 }

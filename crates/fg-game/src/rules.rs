@@ -22,6 +22,57 @@ pub enum RuleAction {
     Disallow,
 }
 
+/// How the game is executed.
+///
+/// Android is not "Linux with a different name": the launcher must select
+/// Android-compatible libraries, and a desktop `os.name=linux` rule would pick
+/// a `natives-linux` artifact that cannot be loaded there. The platform is
+/// therefore part of the rule context rather than inferred from
+/// [`std::env::consts::OS`].
+///
+/// The game JVM itself still sees `os.name=Linux` for mod compatibility; that
+/// is a runtime property set by the launch plan, not a rule decision.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LaunchPlatform {
+    #[default]
+    Desktop,
+    Android,
+}
+
+impl LaunchPlatform {
+    /// Stable identifier used on the FFI wire.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Desktop => "desktop",
+            Self::Android => "android",
+        }
+    }
+
+    /// Whether this is the embedded Android runtime.
+    #[must_use]
+    pub const fn is_android(self) -> bool {
+        matches!(self, Self::Android)
+    }
+
+    /// Platform of the binary that is running.
+    #[must_use]
+    pub const fn detect() -> Self {
+        if cfg!(target_os = "android") {
+            Self::Android
+        } else {
+            Self::Desktop
+        }
+    }
+}
+
+impl std::fmt::Display for LaunchPlatform {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
 /// One entry of `libraries[].rules` / `arguments.*[].rules`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
@@ -78,6 +129,20 @@ impl OsInfo {
         }
     }
 
+    /// Android identity for rule evaluation.
+    ///
+    /// `api_level` is `Build.VERSION.SDK_INT`; it is the version string
+    /// Minecraft's rules are evaluated against on Android. The name is
+    /// `android`, so `windows`/`osx`/`linux` rules never match by accident.
+    #[must_use]
+    pub fn android(api_level: u32, arch: JavaArch) -> Self {
+        Self {
+            name: "android".to_string(),
+            arch,
+            version: (api_level > 0).then(|| api_level.to_string()),
+        }
+    }
+
     fn matches_name(&self, name: &str) -> bool {
         let name = name.to_ascii_lowercase();
         let host = self.name.to_ascii_lowercase();
@@ -123,6 +188,8 @@ impl Features {
 /// Everything a rule can depend on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleContext {
+    /// Desktop launches a `java` child; Android embeds the JVM in the app.
+    pub platform: LaunchPlatform,
     pub os: OsInfo,
     pub features: Features,
 }
@@ -132,15 +199,44 @@ impl RuleContext {
     #[must_use]
     pub fn current() -> Self {
         Self {
+            platform: LaunchPlatform::detect(),
             os: OsInfo::current(),
             features: Features::new(),
         }
     }
 
     /// Context for an explicitly described host (tests and FFI previews).
+    ///
+    /// The platform defaults to [`LaunchPlatform::Desktop`] so existing
+    /// callers keep the desktop semantics; use [`RuleContext::android`] for
+    /// an Android launch or [`RuleContext::with_platform`] to override.
     #[must_use]
     pub fn new(os: OsInfo, features: Features) -> Self {
-        Self { os, features }
+        Self {
+            platform: LaunchPlatform::Desktop,
+            os,
+            features,
+        }
+    }
+
+    /// Context for an Android launch with the device ABI and API level.
+    #[must_use]
+    pub fn android(api_level: u32, arch: JavaArch) -> Self {
+        Self {
+            platform: LaunchPlatform::Android,
+            os: OsInfo::android(api_level, arch),
+            features: Features::new(),
+        }
+    }
+
+    /// Overrides the platform while keeping the OS identity.
+    ///
+    /// An Android context must not describe a desktop OS, so this is only
+    /// meant for tests that preview a desktop plan on an Android build.
+    #[must_use]
+    pub fn with_platform(mut self, platform: LaunchPlatform) -> Self {
+        self.platform = platform;
+        self
     }
 }
 
@@ -264,6 +360,10 @@ fn current_os_name() -> &'static str {
         "windows"
     } else if cfg!(target_os = "macos") {
         "osx"
+    } else if cfg!(target_os = "android") {
+        // Android reports `target_os = "android"`, not `linux`; keeping the
+        // name distinct is what stops `natives-linux` rules from matching.
+        "android"
     } else {
         "linux"
     }
@@ -474,5 +574,85 @@ mod tests {
                 max: None
             })
         );
+    }
+
+    fn android_rule(field: impl FnOnce(&mut OsRule)) -> Rule {
+        let mut os = OsRule::default();
+        field(&mut os);
+        Rule {
+            action: RuleAction::Allow,
+            os: Some(os),
+            features: None,
+        }
+    }
+
+    #[test]
+    fn android_does_not_match_a_linux_rule() {
+        let rule = android_rule(|os| os.name = Some("linux".into()));
+        let context = RuleContext::android(34, JavaArch::Arm64);
+        assert_eq!(context.os.name, "android");
+        assert!(!evaluate(std::slice::from_ref(&rule), &context));
+    }
+
+    #[test]
+    fn android_rules_match_and_carry_the_api_level() {
+        let rule = android_rule(|os| os.name = Some("android".into()));
+        let context = RuleContext::android(34, JavaArch::Arm64);
+        assert!(evaluate(std::slice::from_ref(&rule), &context));
+        assert_eq!(context.os.version.as_deref(), Some("34"));
+        // An unknown API level must not be turned into a version string: a
+        // `versionRange` rule would otherwise match `0`.
+        assert!(
+            RuleContext::android(0, JavaArch::Arm64)
+                .os
+                .version
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn android_arch_rules_follow_the_device_abi() {
+        let arm64 = android_rule(|os| os.arch = Some("arm64".into()));
+        assert!(evaluate(
+            std::slice::from_ref(&arm64),
+            &RuleContext::android(34, JavaArch::Arm64)
+        ));
+        assert!(!evaluate(
+            std::slice::from_ref(&arm64),
+            &RuleContext::android(34, JavaArch::X86_64)
+        ));
+
+        let x86_64 = android_rule(|os| os.arch = Some("x86_64".into()));
+        assert!(evaluate(
+            std::slice::from_ref(&x86_64),
+            &RuleContext::android(34, JavaArch::X86_64)
+        ));
+        // `x86` and `x86_64` are distinct native builds.
+        assert!(!evaluate(
+            std::slice::from_ref(&x86_64),
+            &RuleContext::android(34, JavaArch::X86)
+        ));
+    }
+
+    #[test]
+    fn desktop_context_keeps_its_platform() {
+        let context = RuleContext::new(
+            OsInfo {
+                name: "linux".into(),
+                arch: JavaArch::X86_64,
+                version: None,
+            },
+            Features::new(),
+        );
+        assert_eq!(context.platform, LaunchPlatform::Desktop);
+        assert_eq!(
+            LaunchPlatform::detect(),
+            if cfg!(target_os = "android") {
+                LaunchPlatform::Android
+            } else {
+                LaunchPlatform::Desktop
+            }
+        );
+        assert_eq!(LaunchPlatform::Android.to_string(), "android");
     }
 }

@@ -889,3 +889,86 @@ fn task_rows_expose_running_graphs() {
     assert_eq!(list.len(), 1);
     assert_eq!(list[0]["id"], json!("task-1"));
 }
+
+#[test]
+fn launch_plan_requires_an_installed_version() {
+    let (_dir, service) = fixture();
+    service.block_on(async {
+        service
+            .rpc(
+                "instances.create",
+                json!({ "id": "plan", "name": "Plan", "minecraft": "1.20.1" }),
+            )
+            .await
+            .expect("create");
+        let error = service
+            .rpc("launch.plan", json!({ "instanceId": "plan" }))
+            .await
+            .expect_err("version is not installed");
+        assert_eq!(error.message_key, "error.launch.not_installed");
+    });
+}
+
+#[test]
+fn session_report_records_play_time() {
+    let (_dir, service) = fixture();
+    service.block_on(async {
+        service
+            .rpc(
+                "instances.create",
+                json!({ "id": "played", "name": "Played", "minecraft": "1.20.1" }),
+            )
+            .await
+            .expect("create");
+        let report = service
+            .rpc(
+                "session.report",
+                json!({
+                    "instanceId": "played",
+                    "exitCode": 0,
+                    "playSeconds": 42,
+                    "logPath": "/data/logs/latest.log",
+                    "renderer": "gl4es",
+                }),
+            )
+            .await
+            .expect("report");
+        assert_eq!(report["ok"], json!(true));
+        assert_eq!(report["playSeconds"], json!(42));
+        assert_eq!(report["exitCode"], json!(0));
+        assert_eq!(report["renderer"], json!("gl4es"));
+
+        // The instance file must be the source of truth: a later session
+        // adds to the recorded time instead of replacing it.
+        let instance = service.manager().load("played").expect("instance");
+        assert_eq!(instance.meta.play_seconds, 42);
+        service
+            .rpc(
+                "session.report",
+                json!({ "instanceId": "played", "playSeconds": 8 }),
+            )
+            .await
+            .expect("second report");
+        let instance = service.manager().load("played").expect("instance");
+        assert_eq!(instance.meta.play_seconds, 50);
+    });
+}
+
+#[test]
+fn session_report_rejects_an_unknown_instance() {
+    let (_dir, service) = fixture();
+    service.block_on(async {
+        let error = service
+            .rpc(
+                "session.report",
+                json!({ "instanceId": "missing", "playSeconds": 1 }),
+            )
+            .await
+            .expect_err("unknown instance");
+        assert!(
+            error.message_key.starts_with("error."),
+            "{}",
+            error.message_key
+        );
+    });
+}

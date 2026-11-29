@@ -55,7 +55,7 @@ use fg_core::{Error, ErrorKind, GameConfig, LauncherConfig, Result, config};
 use fg_diag::{Analysis, BundleRequest, LogBundle, LogSourceKind, RuleSet};
 use fg_game::{
     instance::Instance,
-    launch::{GameEvent, GameProcess, LaunchOptions, LaunchPlan},
+    launch::{GameEvent, GameProcess, LaunchOptions},
     layout::Layout,
     manager::{InheritableSetting, InstanceManager, SettingValue},
     rules::RuleContext,
@@ -477,9 +477,11 @@ impl Service {
             "tasks.cancel" => self.tasks_cancel(&params).await,
 
             "launch.start" => self.launch_start(&params).await,
+            "launch.plan" => self.launch_plan(&params).await,
             "launch.status" => self.launch_status().await,
             "session.wait" => self.session_wait().await,
             "session.stop" => self.session_stop(&params).await,
+            "session.report" => self.session_report(&params).await,
             "game.log.recent" => self.game_log_recent(&params).await,
 
             "settings.get" => self.settings_value(),
