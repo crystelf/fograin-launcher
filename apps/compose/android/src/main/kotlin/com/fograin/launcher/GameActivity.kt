@@ -21,7 +21,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.fograin.launcher.game.GameOverlay
 import com.fograin.launcher.game.GameRuntime
-import com.fograin.launcher.game.UnavailableGameRuntime
+import com.fograin.launcher.game.JvmGameRuntime
 import com.fograin.launcher.platform.AndroidPlatform
 import com.fograin.launcher.platform.AppRuntime
 import com.fograin.launcher.platform.CoreLaunchPlan
@@ -55,7 +55,7 @@ class GameActivity : ComponentActivity() {
     private var ready by mutableStateOf(false)
     private var finished = false
     private var startedAtMs = 0L
-    private val runtime: GameRuntime = UnavailableGameRuntime
+    private val runtime: GameRuntime = JvmGameRuntime()
 
     private val stopReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -109,17 +109,32 @@ class GameActivity : ComponentActivity() {
                 plan = requireNotNull(plan),
                 listener = object : GameRuntime.Listener {
                     override fun onStage(stage: String) {
-                        this@GameActivity.stage = stage
+                        runOnUiThread { this@GameActivity.stage = stage }
                     }
 
                     override fun onReady() {
-                        ready = true
-                        stage = STAGE_RUNNING
+                        runOnUiThread {
+                            ready = true
+                            stage = STAGE_RUNNING
+                        }
                     }
 
                     override fun onFailure(messageKey: String, detail: String?) {
-                        failureKey = messageKey
-                        failureDetail = detail
+                        runOnUiThread {
+                            failureKey = messageKey
+                            failureDetail = detail
+                        }
+                    }
+
+                    override fun onExit(exitCode: Int) {
+                        runOnUiThread {
+                            if (exitCode == 0) {
+                                finishGame()
+                            } else {
+                                failureKey = "error.launch.exit_code"
+                                failureDetail = "exit code $exitCode"
+                            }
+                        }
                     }
                 },
             )

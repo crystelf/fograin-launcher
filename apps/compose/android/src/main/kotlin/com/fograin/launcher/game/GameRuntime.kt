@@ -26,6 +26,9 @@ interface GameRuntime {
 
         /** Startup failed; [messageKey] is a stable i18n key. */
         fun onFailure(messageKey: String, detail: String?)
+
+        /** The JVM exited on its own with [exitCode]. */
+        fun onExit(exitCode: Int)
     }
 }
 

@@ -18,6 +18,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 
 add_library(fograin_runtime SHARED
+    jvm/jvm_launcher.c
     log/log.c
     runtime.c
 )

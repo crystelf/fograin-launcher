@@ -38,6 +38,7 @@ android {
         targetSdk = 37
         versionCode = fograinVersionCode
         versionName = fograinVersion
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Stage the JNI library with scripts/build-android.sh.
         ndk {
@@ -108,4 +109,9 @@ dependencies {
     implementation(libs.compose.material.icons.extended)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+
+    // Instrumented JVM smoke test; skipped unless an Android runtime pack is
+    // installed on the device (see the test's `assumeTrue`).
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }

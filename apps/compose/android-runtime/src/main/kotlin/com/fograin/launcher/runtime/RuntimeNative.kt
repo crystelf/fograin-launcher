@@ -31,4 +31,16 @@ object RuntimeNative {
     /** Writes one line to logcat at [android.util.Log] [priority]. */
     @JvmStatic
     external fun log(priority: Int, message: String)
+
+    /**
+     * Forces class initialization, which loads the native library.
+     *
+     * `VMLauncher` and `GraphicsBridge` call this in their own `init` so the
+     * failure message names the library instead of a random caller.
+     */
+    @JvmStatic
+    fun ensureLoaded() {
+        // The `init` block above performs the load; reaching here means the
+        // library is available.
+    }
 }

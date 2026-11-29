@@ -967,4 +967,17 @@
     <string name="game_start_failed">ゲームを起動できませんでした</string>
     <string name="game_runtime_unavailable">ゲームランタイムがまだ接続されていません。</string>
     <string name="game_process_died">ゲームプロセスが予期せず終了しました。ログを確認してください。</string>
+    <string name="game_jvm_failed">Java ランタイムの起動に失敗しました。</string>
+    <string name="android_runtime_title">Android ランタイム</string>
+    <string name="android_runtime_body">ゲームは Android 用 OpenJDK ランタイムで動作します。初回起動前にダウンロードしてください。</string>
+    <string name="android_runtime_empty">利用できるランタイムパックがありません。</string>
+    <string name="android_runtime_index_unset">ランタイムインデックスの URL が設定されていません（[android] pack_index_url）。</string>
+    <string name="android_runtime_install">ダウンロード</string>
+    <string name="android_runtime_installing">ダウンロード中…</string>
+    <string name="android_runtime_installed">インストール済み</string>
+    <string name="android_runtime_remove">削除</string>
+    <string name="android_runtime_delete_title">Android ランタイムを削除しますか？</string>
+    <string name="android_runtime_delete_body">ゲームを起動するには %1$s を再度ダウンロードする必要があります。</string>
+    <string name="android_runtime_version">バージョン %1$s</string>
+    <string name="android_runtime_index_error">インデックスを利用できません：%1$s</string>
 </resources>

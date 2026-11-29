@@ -55,6 +55,7 @@ import com.fograin.launcher.resources.game_exit_confirm
 import com.fograin.launcher.resources.game_exit_message
 import com.fograin.launcher.resources.game_exit_title
 import com.fograin.launcher.resources.game_instance
+import com.fograin.launcher.resources.game_jvm_failed
 import com.fograin.launcher.resources.game_log
 import com.fograin.launcher.resources.game_process_died
 import com.fograin.launcher.resources.game_renderer
@@ -364,5 +365,8 @@ private fun failureMessage(key: String): String = when (key) {
     "error.game.runtime_unavailable" -> stringResource(Res.string.game_runtime_unavailable)
     "error.launch.game_process_died" -> stringResource(Res.string.game_process_died)
     "error.launch.plan_missing" -> stringResource(Res.string.game_start_failed)
+    "error.launch.jvm_launch", "error.launch.jvm_library" ->
+        stringResource(Res.string.game_jvm_failed)
+    "error.launch.exit_code" -> stringResource(Res.string.game_process_died)
     else -> key
 }

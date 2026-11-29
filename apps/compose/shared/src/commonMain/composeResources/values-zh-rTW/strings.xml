@@ -967,4 +967,17 @@
     <string name="game_start_failed">遊戲啟動失敗</string>
     <string name="game_runtime_unavailable">遊戲執行階段尚未接通，無法啟動。</string>
     <string name="game_process_died">遊戲程序意外結束，請查看日誌。</string>
+    <string name="game_jvm_failed">Java 執行階段啟動失敗。</string>
+    <string name="android_runtime_title">Android 執行階段</string>
+    <string name="android_runtime_body">遊戲使用獨立的 Android OpenJDK 執行階段；首次啟動前需要下載。</string>
+    <string name="android_runtime_empty">還沒有可用的執行階段套件。</string>
+    <string name="android_runtime_index_unset">尚未設定執行階段索引位址（[android] pack_index_url）。</string>
+    <string name="android_runtime_install">下載</string>
+    <string name="android_runtime_installing">正在下載…</string>
+    <string name="android_runtime_installed">已安裝</string>
+    <string name="android_runtime_remove">刪除</string>
+    <string name="android_runtime_delete_title">刪除 Android 執行階段？</string>
+    <string name="android_runtime_delete_body">刪除後需要重新下載 %1$s 才能啟動遊戲。</string>
+    <string name="android_runtime_version">版本 %1$s</string>
+    <string name="android_runtime_index_error">索引無法使用：%1$s</string>
 </resources>

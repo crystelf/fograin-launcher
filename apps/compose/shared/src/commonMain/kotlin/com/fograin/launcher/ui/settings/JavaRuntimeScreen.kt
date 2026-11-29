@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import com.fograin.launcher.app.AppModel
 import com.fograin.launcher.app.AppUiState
 import com.fograin.launcher.model.InstanceFormat
+import com.fograin.launcher.platform.CoreAndroidPack
+import com.fograin.launcher.platform.CoreAndroidPackMarker
 import com.fograin.launcher.platform.CoreJavaCatalogEntry
 import com.fograin.launcher.platform.CoreJavaRuntime
 import com.fograin.launcher.resources.*
@@ -75,6 +77,7 @@ fun JavaRuntimeScreen(
 ) {
     val java = state.java
     var deleteTarget by remember { mutableStateOf<CoreJavaRuntime?>(null) }
+    var androidDeleteTarget by remember { mutableStateOf<CoreAndroidPackMarker?>(null) }
 
     LaunchedEffect(Unit) {
         // The inventory is refreshed at startup, so only the network-bound
@@ -160,6 +163,103 @@ fun JavaRuntimeScreen(
                         )
                     }
                 }
+            }
+
+            if (state.gameCapabilities.embeddedRuntime) {
+                item {
+                    SectionTitle(
+                        title = stringResource(Res.string.android_runtime_title),
+                        trailing = null,
+                    )
+                }
+                item {
+                    JavaCard {
+                        Text(
+                            text = stringResource(Res.string.android_runtime_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                java.androidIndexError?.let { indexError ->
+                    item {
+                        JavaCard {
+                            Text(
+                                text = stringResource(
+                                    Res.string.android_runtime_index_error,
+                                    indexError,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            if (java.androidIndexUrl.isBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = stringResource(
+                                        Res.string.android_runtime_index_unset,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(onClick = model.java::refresh) {
+                                Icon(Icons.Outlined.Refresh, contentDescription = null)
+                                Spacer(Modifier.size(6.dp))
+                                Text(stringResource(Res.string.java_retry))
+                            }
+                        }
+                    }
+                }
+                if (java.androidInstalled.isEmpty() && java.androidPacks.isEmpty()) {
+                    item {
+                        JavaCard {
+                            Text(
+                                text = stringResource(Res.string.android_runtime_empty),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                items(java.androidInstalled.size) { index ->
+                    val pack = java.androidInstalled[index]
+                    AndroidPackCard(
+                        title = "Java ${pack.major} · ${pack.arch}",
+                        version = stringResource(
+                            Res.string.android_runtime_version,
+                            pack.version,
+                        ),
+                        installed = true,
+                        installing = false,
+                        fraction = null,
+                        onInstall = null,
+                        onRemove = { androidDeleteTarget = pack },
+                    )
+                }
+                val available = java.androidPacks.filter { !it.installed }
+                items(available.size) { index ->
+                    val pack = available[index]
+                    val installing = java.androidPackTaskId != null &&
+                        java.androidPackId == pack.id
+                    AndroidPackCard(
+                        title = "Java ${pack.major} · ${pack.arch}",
+                        version = stringResource(
+                            Res.string.android_runtime_version,
+                            pack.version,
+                        ),
+                        installed = false,
+                        installing = installing,
+                        fraction = if (installing) {
+                            java.androidPackFraction(state.downloads)
+                        } else {
+                            null
+                        },
+                        onInstall = { model.java.installAndroidPack(pack.id) },
+                        onRemove = null,
+                    )
+                }
+                item { Spacer(Modifier.height(8.dp)) }
             }
 
             item {
@@ -302,6 +402,36 @@ fun JavaRuntimeScreen(
         }
     }
 
+    androidDeleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { androidDeleteTarget = null },
+            title = { Text(stringResource(Res.string.android_runtime_delete_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        Res.string.android_runtime_delete_body,
+                        "Java ${target.major} · ${target.arch}",
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        androidDeleteTarget = null
+                        model.java.removeAndroidPack(target.id)
+                    },
+                ) {
+                    Text(stringResource(Res.string.action_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { androidDeleteTarget = null }) {
+                    Text(stringResource(Res.string.action_cancel))
+                }
+            },
+        )
+    }
+
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
@@ -370,6 +500,70 @@ private fun SectionTitle(title: String, trailing: String?) {
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+/** One Android runtime pack row: install or delete, with download progress. */
+@Composable
+private fun AndroidPackCard(
+    title: String,
+    version: String,
+    installed: Boolean,
+    installing: Boolean,
+    fraction: Double?,
+    onInstall: (() -> Unit)?,
+    onRemove: (() -> Unit)?,
+) {
+    JavaCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Memory,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = version,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (installing && fraction != null) {
+                    Spacer(Modifier.height(6.dp))
+                    ThinProgressBar(progress = fraction)
+                }
+            }
+            if (installed) {
+                IconButton(onClick = onRemove ?: {}) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = stringResource(Res.string.android_runtime_remove),
+                    )
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onInstall ?: {},
+                    enabled = !installing,
+                ) {
+                    Icon(Icons.Outlined.Download, contentDescription = null)
+                    Spacer(Modifier.size(6.dp))
+                    Text(
+                        if (installing) {
+                            stringResource(Res.string.android_runtime_installing)
+                        } else {
+                            stringResource(Res.string.android_runtime_install)
+                        },
+                    )
+                }
+            }
         }
     }
 }

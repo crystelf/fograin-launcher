@@ -160,9 +160,22 @@ data class JavaUiState(
     val catalogError: String? = null,
     val installTaskId: String? = null,
     val installingMajor: Int? = null,
+    /** Android runtime packs from `runtime.pack.list`. */
+    val androidPacks: List<com.fograin.launcher.platform.CoreAndroidPack> = emptyList(),
+    val androidInstalled: List<com.fograin.launcher.platform.CoreAndroidPackMarker> = emptyList(),
+    val androidIndexUrl: String = "",
+    val androidIndexError: String? = null,
+    val androidPackTaskId: String? = null,
+    val androidPackId: String? = null,
 ) {
     val managedCount: Int
         get() = runtimes.count { it.managed }
+
+    /** Progress for the Android runtime pack download, if any. */
+    fun androidPackFraction(downloads: List<DownloadRow>): Double? {
+        val taskId = androidPackTaskId ?: return null
+        return downloads.firstOrNull { it.id == taskId }?.fraction
+    }
 
     /** Progress for the runtime download currently owned by this page. */
     fun installFraction(downloads: List<DownloadRow>): Double? {

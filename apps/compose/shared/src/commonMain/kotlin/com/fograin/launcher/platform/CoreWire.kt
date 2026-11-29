@@ -876,3 +876,41 @@ data class CoreSessionResult(
     val messageKey: String? = null,
     val detail: String? = null,
 )
+
+/** One downloadable Android runtime pack (`runtime.pack.list`). */
+@Serializable
+data class CoreAndroidPack(
+    val id: String = "",
+    val major: Int = 0,
+    val arch: String = "",
+    val version: String = "",
+    val url: String = "",
+    val size: Long = 0,
+    val license: String? = null,
+    val installed: Boolean = false,
+    val installedVersion: String? = null,
+)
+
+/** One installed Android runtime pack. */
+@Serializable
+data class CoreAndroidPackMarker(
+    val id: String = "",
+    val major: Int = 0,
+    val arch: String = "",
+    val version: String = "",
+    val home: String = "",
+    val installedAtMs: Long = 0,
+    val sizeBytes: Long = 0,
+    val license: String? = null,
+    val source: String? = null,
+)
+
+/** `runtime.pack.list` envelope. */
+@Serializable
+data class CoreAndroidPackList(
+    val packIndexUrl: String = "",
+    val available: List<CoreAndroidPack> = emptyList(),
+    val installed: List<CoreAndroidPackMarker> = emptyList(),
+    val indexError: String? = null,
+    val supported: Boolean = false,
+)

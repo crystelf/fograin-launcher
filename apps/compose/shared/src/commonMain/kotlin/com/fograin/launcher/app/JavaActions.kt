@@ -1,6 +1,7 @@
 package com.fograin.launcher.app
 
 import com.fograin.launcher.model.TaskState
+import com.fograin.launcher.platform.CoreAndroidPackList
 import com.fograin.launcher.platform.CoreEvent
 import com.fograin.launcher.platform.CoreJavaCatalog
 import com.fograin.launcher.platform.CoreJavaList
@@ -97,6 +98,32 @@ class JavaActions(private val model: AppModel) {
             }
         }
 
+        // Android runtime packs are a separate inventory: they are not JDKs
+        // and never appear in the Mojang catalog.
+        if (model.state.value.gameCapabilities.embeddedRuntime) {
+            try {
+                val packs = model.core.rpc("runtime.pack.list").decode<CoreAndroidPackList>()
+                if (current != generation) return
+                model.setState {
+                    it.copy(
+                        java = it.java.copy(
+                            androidPacks = packs.available,
+                            androidInstalled = packs.installed,
+                            androidIndexUrl = packs.packIndexUrl,
+                            androidIndexError = packs.indexError,
+                        ),
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                if (current != generation) return
+                model.setState {
+                    it.copy(java = it.java.copy(androidIndexError = model.errorMessage(error)))
+                }
+            }
+        }
+
         if (current == generation) {
             model.setState { it.copy(java = it.java.copy(isLoading = false)) }
         }
@@ -165,6 +192,60 @@ class JavaActions(private val model: AppModel) {
         }
     }
 
+    /** Downloads one Android runtime pack through the task queue. */
+    fun installAndroidPack(id: String) {
+        val current = model.state.value.java
+        if (current.androidPackTaskId != null) {
+            model.showNotice("Android 运行时正在下载，请稍候")
+            return
+        }
+        model.scope.launch {
+            try {
+                val payload = model.core.rpc(
+                    "runtime.pack.install",
+                    buildJsonObject { put("id", id) },
+                )
+                val taskId = payload.stringOrNull("taskId")
+                if (taskId.isNullOrBlank()) {
+                    model.showError("无法下载 Android 运行时", "启动器核心没有返回任务 id。")
+                    return@launch
+                }
+                model.setState {
+                    it.copy(
+                        java = it.java.copy(
+                            androidPackTaskId = taskId,
+                            androidPackId = id,
+                            androidIndexError = null,
+                        ),
+                    )
+                }
+                model.showNotice("开始下载 Android 运行时", Notice.Tone.INFO)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                model.showError("无法下载 Android 运行时", error)
+            }
+        }
+    }
+
+    /** Deletes an installed Android runtime pack. */
+    fun removeAndroidPack(id: String) {
+        model.scope.launch {
+            try {
+                model.core.rpc(
+                    "runtime.pack.remove",
+                    buildJsonObject { put("id", id) },
+                )
+                model.showNotice("已删除 Android 运行时", Notice.Tone.SUCCESS)
+                load(includeCatalog = false)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                model.showError("无法删除 Android 运行时", error)
+            }
+        }
+    }
+
     fun remove(id: String) {
         model.scope.launch {
             try {
@@ -185,6 +266,31 @@ class JavaActions(private val model: AppModel) {
 
     /** Called from the event pump for every `task.finished`. */
     fun onTaskFinished(event: CoreEvent.TaskFinished) {
+        if (event.taskId == model.state.value.java.androidPackTaskId) {
+            model.setState {
+                it.copy(
+                    java = it.java.copy(
+                        androidPackTaskId = null,
+                        androidPackId = null,
+                    ),
+                )
+            }
+            when (event.state) {
+                TaskState.FAILED -> model.showError(
+                    "Android 运行时下载失败",
+                    event.detail.firstOrNull() ?: "未知原因",
+                )
+
+                TaskState.CANCELLED -> model.showNotice("已取消 Android 运行时下载")
+                TaskState.SUCCEEDED ->
+                    model.showNotice("Android 运行时安装完成", Notice.Tone.SUCCESS)
+
+                TaskState.RUNNING, TaskState.PAUSED, TaskState.UNKNOWN -> Unit
+            }
+            model.scope.launch { load(includeCatalog = false) }
+            return
+        }
+
         val owned = event.taskId == model.state.value.java.installTaskId
         if (!owned && !event.name.startsWith("java:")) return
 
