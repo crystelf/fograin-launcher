@@ -126,9 +126,16 @@ pub fn renderer_environment(renderer: &str) -> BTreeMap<String, String> {
     env.insert("FOGRAIN_RENDERER".to_string(), renderer.to_string());
     match renderer {
         "gl4es" => {
-            env.insert("LIBGL_ES".to_string(), "2".to_string());
+            // Fograin's GLFW backend creates a GLES3 context; GL4ES' ES3
+            // shader path is required for Minecraft 1.20's GLSL 150 shaders.
+            env.insert("LIBGL_ES".to_string(), "3".to_string());
+            env.insert("LIBGL_GL".to_string(), "31".to_string());
             env.insert("LIBGL_MIPMAP".to_string(), "3".to_string());
             env.insert("LIBGL_NORMALIZE".to_string(), "1".to_string());
+            // GLSL ES 3 rejects the int/float `min`/`max` overloads GL4ES
+            // injects for ES2; Minecraft's 1.20 shaders do not need them.
+            env.insert("LIBGL_NOINTOVLHACK".to_string(), "1".to_string());
+            env.insert("LIBGL_NOERROR".to_string(), "1".to_string());
             env.insert("FOGRAIN_EGL_LIB".to_string(), "libEGL.so".to_string());
         }
         "angle" => {
@@ -624,6 +631,13 @@ impl LaunchPlan {
                 jvm_args.push("-Dorg.lwjgl.vulkan.libname=libvulkan.so".to_string());
                 jvm_args.push(format!("-Dorg.lwjgl.librarypath={}", natives_dir.display()));
                 jvm_args.push("-Dglfwstub.initEgl=false".to_string());
+                // The version JSON points JNA/LWJGL at the native directory,
+                // which is read-only on Android. Use a writable game-local
+                // temp directory and override the earlier values.
+                let temporary = game_dir.join("tmp");
+                let _ = std::fs::create_dir_all(&temporary);
+                jvm_args.push(format!("-Djava.io.tmpdir={}", temporary.display()));
+                jvm_args.push(format!("-Djna.tmpdir={}", temporary.display()));
 
                 env.extend(renderer_environment(&android.renderer));
                 let mut search: Vec<PathBuf> = vec![
@@ -2634,7 +2648,8 @@ mod tests {
             plan.env.get("FOGRAIN_RENDERER").map(String::as_str),
             Some("gl4es")
         );
-        assert_eq!(plan.env.get("LIBGL_ES").map(String::as_str), Some("2"));
+        assert_eq!(plan.env.get("LIBGL_ES").map(String::as_str), Some("3"));
+        assert_eq!(plan.env.get("LIBGL_GL").map(String::as_str), Some("31"));
         assert!(plan.env.contains_key("LD_LIBRARY_PATH"));
 
         // The argv the native launcher rebuilds must equal the plan's argv.

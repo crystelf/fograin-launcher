@@ -3,6 +3,7 @@ package com.fograin.launcher.game
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 import androidx.activity.result.ActivityResultLauncher
 import com.fograin.launcher.GameActivity
 import com.fograin.launcher.platform.CoreClient
@@ -14,6 +15,7 @@ import com.fograin.launcher.platform.GameHost
 import com.fograin.launcher.platform.GameSessionState
 import com.fograin.launcher.platform.GameStartRequest
 import com.fograin.launcher.platform.decode
+import com.fograin.launcher.runtime.BundledRuntime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -87,8 +90,10 @@ class AndroidGameHost(
         }
         // The Android LWJGL jars are APK assets (never committed as binaries);
         // copy them into the private classpath directory before `launch.plan`
-        // enumerates it.
+        // enumerates it. The JRE is likewise bundled and extracted on first
+        // use; passing its path keeps `launch.plan` offline.
         seedGameClasspath()
+        val bundledRuntime = withContext(Dispatchers.IO) { BundledRuntime.ensure(context) }
         mutableSessions.value = GameSessionState.Preparing(request.instanceId, STAGE_PLAN)
         val response = try {
             val payload = core.rpc(
@@ -99,6 +104,8 @@ class AndroidGameHost(
                     request.renderer?.let { put("renderer", it) }
                     put("apiLevel", Build.VERSION.SDK_INT)
                     put("arch", deviceArch())
+                    put("nativeLibraryDir", context.applicationInfo.nativeLibraryDir)
+                    bundledRuntime?.let { put("javaHome", it.absolutePath) }
                     // LWJGL Android / authlib-injector jars installed under
                     // `filesDir/game-classpath/`; the core puts them on the
                     // classpath after the resolved libraries.
@@ -113,7 +120,9 @@ class AndroidGameHost(
             )
             payload.decode<CoreLaunchPlanResponse>()
         } catch (error: Throwable) {
-            val messageKey = (error as? CoreException)?.payload?.messageKey
+            val payload = (error as? CoreException)?.payload
+            Log.e(TAG, "launch.plan failed: ${payload?.kind} ${payload?.messageKey} ${payload?.detail}", error)
+            val messageKey = payload?.messageKey
                 ?: "error.launch.plan_failed"
             mutableSessions.value = GameSessionState.Failed(
                 instanceId = request.instanceId,
@@ -123,6 +132,7 @@ class AndroidGameHost(
             throw error
         }
         val file = writePlan(response)
+        Log.i(TAG, "plan written: ${file.absolutePath} (${file.length()} bytes, main=${response.plan.mainClass})")
         planFile = file
         runningInstanceId = request.instanceId
         startedAtMs = System.currentTimeMillis()
@@ -132,6 +142,10 @@ class AndroidGameHost(
             logPath = response.plan.logFile,
         )
         val intent = Intent(context, GameActivity::class.java).apply {
+            // The JSON is also passed in the intent: the `:game` process can
+            // race a second activity instance reading/deleting the file, and
+            // the plan is small enough (tens of KiB) for a Binder extra.
+            putExtra(GameActivity.EXTRA_PLAN_JSON, json.encodeToString(response))
             putExtra(GameActivity.EXTRA_PLAN_PATH, file.absolutePath)
             putExtra(GameActivity.EXTRA_INSTANCE_ID, request.instanceId)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -293,5 +307,6 @@ class AndroidGameHost(
         private const val ASSET_CLASSPATH_DIR = "runtime/game-classpath"
         const val STAGE_PLAN = "game.stage.plan"
         const val STAGE_JVM = "game.stage.jvm"
+        private const val TAG = "AndroidGameHost"
     }
 }

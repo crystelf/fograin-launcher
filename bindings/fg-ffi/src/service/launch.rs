@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use fg_core::Platform;
 use fg_game::launch::{AndroidLaunchOptions, LaunchPlan, normalize_renderer};
@@ -239,7 +239,7 @@ impl Service {
         username: Option<&str>,
     ) -> Result<LaunchPlan> {
         let (instance, resolved, java, session) = self
-            .resolve_launch_inputs(instance_id, account_id, username, JavaArch::host())
+            .resolve_launch_inputs(instance_id, account_id, username, JavaArch::host(), None)
             .await?;
         LaunchPlan::build(
             &self.layout,
@@ -264,6 +264,7 @@ impl Service {
                 request.account_id.as_deref(),
                 request.username.as_deref(),
                 arch,
+                request.java_home.as_deref().map(Path::new),
             )
             .await?;
         if Platform::detect() == Platform::Android {
@@ -298,6 +299,7 @@ impl Service {
         account_id: Option<&str>,
         username: Option<&str>,
         arch: JavaArch,
+        java_home_override: Option<&Path>,
     ) -> Result<(Instance, ResolvedVersion, JavaRuntime, AuthSession)> {
         let manager = self.manager();
         let instance = manager.load(instance_id)?;
@@ -325,7 +327,11 @@ impl Service {
         // An explicit instance/global Java path always wins; only the automatic
         // path downloads a runtime. This is what makes the Java picker in the
         // instance settings sheet effective.
-        let java = if let Some(path) = merged.java() {
+        let java = if let Some(path) = java_home_override {
+            // A runtime bundled with the APK (or explicitly staged) wins over
+            // the selection/download path. This keeps `launch.plan` offline.
+            explicit_java(path)?
+        } else if let Some(path) = merged.java() {
             explicit_java(path)?
         } else {
             let legacy_x64 = cfg!(target_os = "macos")

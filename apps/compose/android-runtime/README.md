@@ -61,19 +61,24 @@ FCL uses).
 ## Build
 
 ```bash
-./scripts/build-gl4es-android.sh                    # patched GL4ES, both ABIs
-./scripts/fetch-lwjgl-android.sh                    # FCL LWJGL natives + jars
+./scripts/fetch-android-runtime-deps.sh             # GL4ES + FCL LWJGL + JRE
 ./scripts/build-android-runtime.sh                  # CMake / JNI libraries
 ```
+
+`fetch-android-runtime-deps.sh` packages the Android OpenJDK 17 as
+`assets/runtime/jre17.zip` (~35 MB). `BundledRuntime` extracts it into the
+app's private `filesDir/runtimes/jre17` on first launch and passes that path
+to `launch.plan` as `javaHome`, so a normal install does not need a runtime
+pack download. The zip is generated, not committed.
 
 `build-android-runtime.sh` drives Gradle/CMake with the pinned NDK
 `27.2.12479018` and checks that every loadable segment is 16 KB aligned
 (Android 15 devices may boot with 16 KB pages).
 
-A runnable session also needs an Android OpenJDK pack. Install it through the
-runtime-pack index (`[java] android_index_url`) or stage one under
-`<data root>/runtimes/<id>/` with a `fograin-android-pack.json` marker. The
-smoke tests skip when the pack, Minecraft or the LWJGL jars are not staged.
+The Android OpenJDK is bundled in the APK. A development build without the
+JRE asset can still use the runtime-pack index (`[java] android_index_url`) or
+a pack staged under `<data root>/runtimes/<id>/`; the smoke tests skip when a
+component is missing.
 
 ### Verification
 
@@ -83,7 +88,8 @@ smoke tests skip when the pack, Minecraft or the LWJGL jars are not staged.
 - `VMLauncherSmokeTest`: embedded JVM hello-world.
 
 On the API 35 arm64 emulator, 1.20.1 vanilla reaches the Minecraft title
-screen through GL4ES with this stack.
+screen through GL4ES with this stack, both from `MinecraftSmokeTest` and from
+the real launcher UI ("Play" → `GameActivity`).
 
 ## Known gaps
 

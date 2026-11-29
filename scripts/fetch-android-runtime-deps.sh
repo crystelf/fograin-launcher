@@ -27,9 +27,13 @@ done
 if [[ ${#ABIS[@]} -eq 0 ]]; then
   "$ROOT/scripts/build-gl4es-android.sh"
   "$ROOT/scripts/fetch-lwjgl-android.sh"
+  # The JRE asset is arm64-only in the pinned FCL APK; the game runtime
+  # currently ships arm64-v8a.
+  "$ROOT/scripts/package-android-jre.sh"
 else
   for abi in "${ABIS[@]}"; do
     "$ROOT/scripts/build-gl4es-android.sh" --abi "$abi"
     "$ROOT/scripts/fetch-lwjgl-android.sh" --abi "$abi"
+    [[ "$abi" == "arm64-v8a" ]] && "$ROOT/scripts/package-android-jre.sh"
   done
 fi

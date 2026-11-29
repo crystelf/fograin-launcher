@@ -106,7 +106,10 @@ class GameActivity : ComponentActivity() {
             ?: (getExternalFilesDir(null) ?: filesDir).absolutePath
         configureWindow()
         startedAtMs = System.currentTimeMillis()
-        plan = readPlan(intent.getStringExtra(EXTRA_PLAN_PATH))
+        plan = readPlan(
+            intent.getStringExtra(EXTRA_PLAN_JSON),
+            intent.getStringExtra(EXTRA_PLAN_PATH),
+        )
 
         setContent {
             FograinTheme(themeMode = ThemeMode.DARK, accent = "auto") {
@@ -210,6 +213,13 @@ class GameActivity : ComponentActivity() {
                 }
             },
         )
+        if (game) {
+            // JvmGameRuntime.start only spawns the JVM thread; the game window
+            // appears asynchronously. Hide the startup pill now so it does not
+            // sit on top of Minecraft's loading screen.
+            ready = true
+            stage = STAGE_RUNNING
+        }
     }
 
     /** Set by [BackHandler]; kept outside composition to avoid local state. */
@@ -258,17 +268,24 @@ class GameActivity : ComponentActivity() {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
 
-    private fun readPlan(path: String?): CoreLaunchPlan? {
-        val file = path?.let(::File) ?: File(filesDir, PLAN_FILE)
+    private fun readPlan(rawJson: String?, path: String?): CoreLaunchPlan? {
+        // Prefer the intent extra; the file fallback is kept for older plans
+        // and for `adb`-driven debugging.
+        val raw = rawJson ?: path?.let(::File)?.takeIf(File::isFile)?.readText()
+        if (raw == null) {
+            android.util.Log.e("GameActivity", "plan missing (path=${path ?: "-"})")
+            return null
+        }
         return try {
-            if (!file.isFile) return null
-            val response = json.decodeFromString<CoreLaunchPlanResponse>(file.readText())
+            val response = json.decodeFromString<CoreLaunchPlanResponse>(raw)
+            android.util.Log.i("GameActivity", "plan read: main=${response.plan.mainClass} jvm=${response.plan.jvmLibrary}")
             response.plan
         } catch (error: Throwable) {
+            android.util.Log.e("GameActivity", "plan decode failed", error)
             null
         } finally {
             // The plan contains the account token; it is single-use.
-            file.delete()
+            path?.let(::File)?.delete()
         }
     }
 
@@ -301,6 +318,7 @@ class GameActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_PLAN_PATH = "com.fograin.launcher.extra.PLAN_PATH"
+        const val EXTRA_PLAN_JSON = "com.fograin.launcher.extra.PLAN_JSON"
         const val EXTRA_INSTANCE_ID = "com.fograin.launcher.extra.INSTANCE_ID"
         const val EXTRA_RESULT_PATH = "com.fograin.launcher.extra.RESULT_PATH"
         const val ACTION_STOP = "com.fograin.launcher.action.STOP_GAME"
