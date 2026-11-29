@@ -93,5 +93,7 @@ android {
 
 dependencies {
     implementation(project(":shared"))
+    // Android-only embedded JVM/EGL runtime. Never add this to `:desktop`.
+    implementation(project(":android-runtime"))
     implementation(libs.androidx.activity.compose)
 }

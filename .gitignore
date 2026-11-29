@@ -9,6 +9,7 @@ rustc-ice-*.txt
 # Android / Gradle
 **/.gradle/
 **/.kotlin/
+**/.cxx/
 **/local.properties
 **/captures/
 *.iml
@@ -32,3 +33,7 @@ temp/
 .vscode/*
 !.vscode/extensions.json
 *.swp
+
+# Android runtime: third-party jars/rendering libraries downloaded by
+# scripts/fetch-android-runtime-deps.sh. Never commit binaries.
+apps/compose/android-runtime/libs/

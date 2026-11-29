@@ -18,4 +18,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "FograinCompose"
 
-include(":shared", ":android", ":desktop")
+// `:android-runtime` is the Android-only game runtime (embedded JVM, EGL/GL
+// bridge, input queue). It must never appear in `:desktop`'s graph; only
+// `:android` depends on it.
+include(":shared", ":android", ":desktop", ":android-runtime")
