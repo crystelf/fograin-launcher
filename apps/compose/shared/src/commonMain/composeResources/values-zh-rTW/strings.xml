@@ -980,4 +980,7 @@
     <string name="android_runtime_delete_body">刪除後需要重新下載 %1$s 才能啟動遊戲。</string>
     <string name="android_runtime_version">版本 %1$s</string>
     <string name="android_runtime_index_error">索引無法使用：%1$s</string>
+    <string name="android_runtime_renderer">渲染器</string>
+    <string name="game_gl_info">圖形</string>
+    <string name="game_graphics_failed">圖形初始化失敗，請查看日誌。</string>
 </resources>

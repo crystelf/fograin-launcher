@@ -49,6 +49,7 @@ import com.fograin.launcher.platform.CoreAndroidPackMarker
 import com.fograin.launcher.platform.CoreJavaCatalogEntry
 import com.fograin.launcher.platform.CoreJavaRuntime
 import com.fograin.launcher.resources.*
+import com.fograin.launcher.ui.components.DropdownField
 import com.fograin.launcher.ui.components.PageHeader
 import com.fograin.launcher.ui.components.ThinProgressBar
 import org.jetbrains.compose.resources.stringResource
@@ -179,6 +180,28 @@ fun JavaRuntimeScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = stringResource(Res.string.android_runtime_renderer),
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f),
+                            )
+                            DropdownField(
+                                value = rendererLabel(state.settingsWindow.android.renderer),
+                                options = listOf(
+                                    "GL4ES" to { model.settings.setAndroidRenderer("gl4es") },
+                                    "ANGLE" to { model.settings.setAndroidRenderer("angle") },
+                                    "Zink" to { model.settings.setAndroidRenderer("zink") },
+                                    "VirGL" to { model.settings.setAndroidRenderer("virgl") },
+                                ),
+                                enabled = java.androidPackTaskId == null,
+                            )
+                        }
                     }
                 }
                 java.androidIndexError?.let { indexError ->
@@ -502,6 +525,14 @@ private fun SectionTitle(title: String, trailing: String?) {
             )
         }
     }
+}
+
+/** Display name of a renderer id; product names stay untranslated. */
+private fun rendererLabel(id: String): String = when (id) {
+    "angle" -> "ANGLE"
+    "zink" -> "Zink"
+    "virgl" -> "VirGL"
+    else -> "GL4ES"
 }
 
 /** One Android runtime pack row: install or delete, with download progress. */

@@ -213,6 +213,20 @@ pub(super) fn settings_json(config: &LauncherConfig) -> Value {
             "proxy": config.network.proxy,
             "timeoutSecs": config.network.timeout_secs,
         },
+        "android": {
+            "renderer": config.android.renderer,
+            "runtimeId": config.android.runtime_id,
+            "resolutionScale": config.android.resolution_scale,
+            "maxRefreshRate": config.android.max_refresh_rate,
+            "keepScreenOn": config.android.keep_screen_on,
+            "showFps": config.android.show_fps,
+            "showMemory": config.android.show_memory,
+            "gestureMode": config.android.gesture_mode,
+            "longPressAction": config.android.long_press_action,
+            "mouseSpeed": config.android.mouse_speed,
+            "cursorSpeed": config.android.cursor_speed,
+            "packIndexUrl": config.android.pack_index_url,
+        },
     })
 }
 
@@ -285,6 +299,42 @@ pub(super) fn apply_download_settings(
     Ok(())
 }
 
+pub(super) fn apply_android_settings(
+    android: &mut fg_core::AndroidConfig,
+    value: &Value,
+) -> Result<()> {
+    let fields = value
+        .as_object()
+        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "error.config.fields"))?;
+    for (key, value) in fields {
+        match key.as_str() {
+            "renderer" => android.renderer = as_string(value),
+            "runtimeId" => android.runtime_id = as_string(value),
+            "resolutionScale" => android.resolution_scale = as_f32(value),
+            "maxRefreshRate" => android.max_refresh_rate = as_bool(value),
+            "keepScreenOn" => android.keep_screen_on = as_bool(value),
+            "showFps" => android.show_fps = as_bool(value),
+            "showMemory" => android.show_memory = as_bool(value),
+            "gestureMode" => android.gesture_mode = as_string(value),
+            "longPressAction" => android.long_press_action = as_string(value),
+            "mouseSpeed" => android.mouse_speed = as_f32(value),
+            "cursorSpeed" => android.cursor_speed = as_f32(value),
+            "packIndexUrl" => android.pack_index_url = as_string(value),
+            other => {
+                return Err(Error::with_detail(
+                    ErrorKind::InvalidInput,
+                    "error.config.unknown_field",
+                    format!("android.{other}"),
+                ));
+            }
+        }
+    }
+    // Reuse the config's clamping so a hand-written value cannot reach the
+    // launch plan out of range.
+    android.normalize();
+    Ok(())
+}
+
 pub(super) fn apply_network_settings(
     network: &mut fg_core::NetworkConfig,
     value: &Value,
@@ -349,6 +399,10 @@ pub(super) fn as_string(value: &Value) -> String {
 
 pub(super) fn as_u32(value: &Value) -> u32 {
     value.as_u64().unwrap_or(0) as u32
+}
+
+pub(super) fn as_f32(value: &Value) -> f32 {
+    value.as_f64().unwrap_or(0.0) as f32
 }
 
 pub(super) fn as_bool(value: &Value) -> bool {

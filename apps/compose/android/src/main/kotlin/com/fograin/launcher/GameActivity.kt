@@ -22,6 +22,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.fograin.launcher.game.GameOverlay
 import com.fograin.launcher.game.GameRuntime
 import com.fograin.launcher.game.JvmGameRuntime
+import com.fograin.launcher.game.SplashRenderer
 import com.fograin.launcher.platform.AndroidPlatform
 import com.fograin.launcher.platform.AppRuntime
 import com.fograin.launcher.platform.CoreLaunchPlan
@@ -53,9 +54,25 @@ class GameActivity : ComponentActivity() {
     private var failureKey by mutableStateOf<String?>(null)
     private var failureDetail by mutableStateOf<String?>(null)
     private var ready by mutableStateOf(false)
+    private var glInfo: List<String> = emptyList()
     private var finished = false
     private var startedAtMs = 0L
     private val runtime: GameRuntime = JvmGameRuntime()
+    private val splash = SplashRenderer(
+        onReady = { info ->
+            runOnUiThread {
+                glInfo = info.toList()
+                ready = true
+                stage = STAGE_GRAPHICS
+            }
+        },
+        onFailure = { messageKey ->
+            runOnUiThread {
+                failureKey = messageKey
+                failureDetail = null
+            }
+        },
+    )
 
     private val stopReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -93,7 +110,9 @@ class GameActivity : ComponentActivity() {
                         runtime.stop()
                         finishGame()
                     },
-                    onSurfaceReady = { stage = STAGE_GRAPHICS },
+                    onSurfaceAvailable = { surface -> splash.start(surface) },
+                    onSurfaceDestroyed = { splash.stop() },
+                    glInfo = glInfo,
                 )
             }
         }
@@ -154,6 +173,11 @@ class GameActivity : ComponentActivity() {
         )
     }
 
+    override fun onDestroy() {
+        splash.stop()
+        super.onDestroy()
+    }
+
     override fun onStop() {
         try {
             unregisterReceiver(stopReceiver)
@@ -197,6 +221,7 @@ class GameActivity : ComponentActivity() {
     private fun finishGame() {
         if (finished) return
         finished = true
+        splash.stop()
         val instanceId = intent.getStringExtra(EXTRA_INSTANCE_ID)
             ?: plan?.instanceId
             ?: ""

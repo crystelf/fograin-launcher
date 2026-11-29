@@ -204,6 +204,7 @@ class SettingsActions(private val model: AppModel) {
                 settingsWindow = state.settingsWindow.copy(
                     download = settings.download,
                     network = settings.network,
+                    android = settings.android,
                 ),
             )
         }
@@ -212,6 +213,23 @@ class SettingsActions(private val model: AppModel) {
     // ------------------------------------------------------------------
     // Appearance
     // ------------------------------------------------------------------
+
+    /** Android renderer id (`gl4es`, `angle`, `zink`, `virgl`). */
+    fun setAndroidRenderer(renderer: String) {
+        if (renderer == model.state.value.settingsWindow.android.renderer) return
+        model.setState {
+            it.copy(
+                settingsWindow = it.settingsWindow.copy(
+                    android = it.settingsWindow.android.copy(renderer = renderer),
+                ),
+            )
+        }
+        persist(
+            buildJsonObject {
+                put("android", buildJsonObject { put("renderer", renderer) })
+            },
+        )
+    }
 
     fun setTheme(theme: ThemeMode) {
         if (theme == model.state.value.theme) return

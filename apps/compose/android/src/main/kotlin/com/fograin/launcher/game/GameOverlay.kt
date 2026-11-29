@@ -1,6 +1,7 @@
 package com.fograin.launcher.game
 
 import android.graphics.SurfaceTexture
+import android.view.Surface
 import android.view.TextureView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandIn
@@ -54,6 +55,8 @@ import com.fograin.launcher.resources.game_exit_cancel
 import com.fograin.launcher.resources.game_exit_confirm
 import com.fograin.launcher.resources.game_exit_message
 import com.fograin.launcher.resources.game_exit_title
+import com.fograin.launcher.resources.game_gl_info
+import com.fograin.launcher.resources.game_graphics_failed
 import com.fograin.launcher.resources.game_instance
 import com.fograin.launcher.resources.game_jvm_failed
 import com.fograin.launcher.resources.game_log
@@ -88,7 +91,9 @@ fun GameOverlay(
     exitRequested: Boolean,
     onCancelExit: () -> Unit,
     onConfirmExit: () -> Unit,
-    onSurfaceReady: () -> Unit,
+    onSurfaceAvailable: (Surface) -> Unit,
+    onSurfaceDestroyed: () -> Unit,
+    glInfo: List<String>,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Box(
@@ -106,7 +111,7 @@ fun GameOverlay(
                             width: Int,
                             height: Int,
                         ) {
-                            onSurfaceReady()
+                            onSurfaceAvailable(Surface(surface))
                         }
 
                         override fun onSurfaceTextureSizeChanged(
@@ -115,8 +120,10 @@ fun GameOverlay(
                             height: Int,
                         ) = Unit
 
-                        override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean =
-                            true
+                        override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                            onSurfaceDestroyed()
+                            return true
+                        }
 
                         override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
                     }
@@ -162,6 +169,7 @@ fun GameOverlay(
         ) {
             GameMenu(
                 plan = plan,
+                glInfo = glInfo,
                 onExit = {
                     menuOpen = false
                     onConfirmExit()
@@ -187,7 +195,7 @@ fun GameOverlay(
 }
 
 @Composable
-private fun GameMenu(plan: CoreLaunchPlan?, onExit: () -> Unit) {
+private fun GameMenu(plan: CoreLaunchPlan?, glInfo: List<String>, onExit: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
@@ -202,6 +210,13 @@ private fun GameMenu(plan: CoreLaunchPlan?, onExit: () -> Unit) {
         ) {
             MenuRow(stringResource(Res.string.game_instance), plan?.instanceId.orEmpty())
             MenuRow(stringResource(Res.string.game_renderer), plan?.renderer.orEmpty())
+            if (glInfo.isNotEmpty()) {
+                MenuRow(
+                    label = stringResource(Res.string.game_gl_info),
+                    value = glInfo.joinToString(" · "),
+                    monospace = true,
+                )
+            }
             MenuRow(
                 label = stringResource(Res.string.game_log),
                 value = plan?.logFile.orEmpty(),
@@ -368,5 +383,7 @@ private fun failureMessage(key: String): String = when (key) {
     "error.launch.jvm_launch", "error.launch.jvm_library" ->
         stringResource(Res.string.game_jvm_failed)
     "error.launch.exit_code" -> stringResource(Res.string.game_process_died)
+    "error.game.graphics_unavailable", "error.game.graphics_lost" ->
+        stringResource(Res.string.game_graphics_failed)
     else -> key
 }

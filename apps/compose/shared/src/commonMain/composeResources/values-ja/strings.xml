@@ -980,4 +980,7 @@
     <string name="android_runtime_delete_body">ゲームを起動するには %1$s を再度ダウンロードする必要があります。</string>
     <string name="android_runtime_version">バージョン %1$s</string>
     <string name="android_runtime_index_error">インデックスを利用できません：%1$s</string>
+    <string name="android_runtime_renderer">レンダラー</string>
+    <string name="game_gl_info">グラフィック</string>
+    <string name="game_graphics_failed">グラフィックの初期化に失敗しました。ログを確認してください。</string>
 </resources>

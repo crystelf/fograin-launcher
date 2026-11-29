@@ -18,6 +18,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 
 add_library(fograin_runtime SHARED
+    graphics/egl_bridge.c
+    graphics/graphics_bridge.c
     jvm/jvm_launcher.c
     log/log.c
     runtime.c
@@ -31,6 +33,8 @@ target_link_libraries(fograin_runtime
     android
     log
     dl
+    EGL
+    GLESv2
 )
 
 # Android 15 devices may boot with 16 KB pages. Every loadable segment must be

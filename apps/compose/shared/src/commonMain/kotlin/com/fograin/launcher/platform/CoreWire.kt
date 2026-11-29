@@ -143,6 +143,24 @@ data class CoreLauncherSettings(
     val defaultDisplayAccount: String = "community",
     val download: CoreDownloadSettings = CoreDownloadSettings(),
     val network: CoreNetworkSettings = CoreNetworkSettings(),
+    val android: CoreAndroidSettings = CoreAndroidSettings(),
+)
+
+/** `[android]` section; ignored by desktop builds. */
+@Serializable
+data class CoreAndroidSettings(
+    val renderer: String = "gl4es",
+    val runtimeId: String = "",
+    val resolutionScale: Float = 1f,
+    val maxRefreshRate: Boolean = true,
+    val keepScreenOn: Boolean = true,
+    val showFps: Boolean = false,
+    val showMemory: Boolean = false,
+    val gestureMode: String = "build",
+    val longPressAction: String = "attack",
+    val mouseSpeed: Float = 1f,
+    val cursorSpeed: Float = 1f,
+    val packIndexUrl: String = "",
 )
 
 /** `settings.set` echoes the normalized settings plus a fresh snapshot. */

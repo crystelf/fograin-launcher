@@ -39,6 +39,7 @@ impl Service {
                         parse_display_account(&as_string(value))?;
                 }
                 "download" => apply_download_settings(&mut config.download, value)?,
+                "android" => apply_android_settings(&mut config.android, value)?,
                 "network" => apply_network_settings(&mut config.network, value)?,
                 other => {
                     return Err(Error::with_detail(

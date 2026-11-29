@@ -46,6 +46,8 @@ internal fun coreErrorCopy(messageKey: String, detail: String?): String =
         "error.launch.plan_failed" -> "无法生成启动计划，请确认实例已经安装完成。"
         "error.launch.game_process_died" -> "游戏进程意外结束，请查看日志。"
         "error.game.runtime_unavailable" -> "游戏运行时尚未接通，无法启动。"
+        "error.game.graphics_unavailable" -> "无法创建游戏的图形上下文，请确认设备支持 OpenGL ES 2.0。"
+        "error.game.graphics_lost" -> "图形上下文丢失，请重新启动游戏。"
         "error.java.android_index_unset" -> "还没有配置 Android 运行时索引地址，请在 Java 运行时页设置。"
         "error.java.android_pack_missing" -> "索引中没有适合当前设备的 Android 运行时。"
         "error.java.android_pack_sha256" -> "Android 运行时索引的校验值格式不正确。"

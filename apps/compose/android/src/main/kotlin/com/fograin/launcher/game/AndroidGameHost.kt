@@ -24,6 +24,8 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.File
@@ -93,6 +95,16 @@ class AndroidGameHost(
                     request.renderer?.let { put("renderer", it) }
                     put("apiLevel", Build.VERSION.SDK_INT)
                     put("arch", deviceArch())
+                    // LWJGL Android / authlib-injector jars installed under
+                    // `filesDir/game-classpath/`; the core puts them on the
+                    // classpath after the resolved libraries.
+                    val extra = runtimeClasspath()
+                    if (extra.isNotEmpty()) {
+                        put(
+                            "extraClasspath",
+                            buildJsonArray { extra.forEach { add(JsonPrimitive(it)) } },
+                        )
+                    }
                 },
             )
             payload.decode<CoreLaunchPlanResponse>()
@@ -222,6 +234,17 @@ class AndroidGameHost(
         }
     }
 
+    /** Jars the runtime pack/user installed for the embedded JVM. */
+    private fun runtimeClasspath(): List<String> {
+        val directory = File(context.filesDir, CLASSPATH_DIR)
+        return directory
+            .listFiles()
+            ?.filter { it.isFile && it.extension.equals("jar", ignoreCase = true) }
+            ?.sortedBy { it.name }
+            ?.map { it.absolutePath }
+            .orEmpty()
+    }
+
     /** Rust `JavaArch::parse` spelling, not the Play Store ABI name. */
     private fun deviceArch(): String {
         val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: return "unknown"
@@ -239,6 +262,7 @@ class AndroidGameHost(
         const val PLAN_FILE = "game-plan.json"
         /** Result file written by `GameActivity` before it finishes. */
         const val RESULT_FILE = "game-session-result.json"
+        const val CLASSPATH_DIR = "game-classpath"
         const val STAGE_PLAN = "game.stage.plan"
         const val STAGE_JVM = "game.stage.jvm"
     }

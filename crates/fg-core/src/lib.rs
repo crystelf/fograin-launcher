@@ -15,9 +15,9 @@ pub mod process;
 pub mod util;
 
 pub use config::{
-    DisplayAccount, DownloadConfig, DownloadSource, GameConfig, GeneralConfig, InitialPage,
-    JavaConfig, LanguagePreference, LauncherConfig, NetworkConfig, ResolvedTheme, ThemePreference,
-    normalize_accent,
+    AndroidConfig, DisplayAccount, DownloadConfig, DownloadSource, GameConfig, GeneralConfig,
+    InitialPage, JavaConfig, LanguagePreference, LauncherConfig, NetworkConfig, ResolvedTheme,
+    ThemePreference, normalize_accent,
 };
 pub use error::{Error, ErrorKind, Result};
 pub use platform::Platform;

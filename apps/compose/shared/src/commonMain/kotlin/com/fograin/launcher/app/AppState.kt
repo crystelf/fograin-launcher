@@ -130,6 +130,8 @@ data class SettingsUiState(
     val error: SettingsFailure? = null,
     val download: CoreDownloadSettings = CoreDownloadSettings(),
     val network: CoreNetworkSettings = CoreNetworkSettings(),
+    val android: com.fograin.launcher.platform.CoreAndroidSettings =
+        com.fograin.launcher.platform.CoreAndroidSettings(),
     /** Data folder applied after the next restart; `null` means the default. */
     val dataRootOverride: String? = null,
 )

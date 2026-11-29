@@ -980,4 +980,7 @@
     <string name="android_runtime_delete_body">You will need to download %1$s again before launching the game.</string>
     <string name="android_runtime_version">Version %1$s</string>
     <string name="android_runtime_index_error">Index unavailable: %1$s</string>
+    <string name="android_runtime_renderer">Renderer</string>
+    <string name="game_gl_info">Graphics</string>
+    <string name="game_graphics_failed">Graphics initialization failed. Check the log.</string>
 </resources>
