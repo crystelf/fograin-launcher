@@ -85,6 +85,10 @@ class AndroidGameHost(
                 "a game session is already running",
             )
         }
+        // The Android LWJGL jars are APK assets (never committed as binaries);
+        // copy them into the private classpath directory before `launch.plan`
+        // enumerates it.
+        seedGameClasspath()
         mutableSessions.value = GameSessionState.Preparing(request.instanceId, STAGE_PLAN)
         val response = try {
             val payload = core.rpc(
@@ -235,6 +239,27 @@ class AndroidGameHost(
         }
     }
 
+    /**
+     * Copies the bundled Android LWJGL jars out of the APK assets once.
+     *
+     * `launch.plan` runs in the launcher process, so this is the only place
+     * that can enumerate the `filesDir/game-classpath` directory it forwards.
+     */
+    private fun seedGameClasspath() {
+        val target = File(context.filesDir, CLASSPATH_DIR).apply { mkdirs() }
+        val names = context.assets.list(ASSET_CLASSPATH_DIR) ?: return
+        for (name in names) {
+            if (!name.endsWith(".jar", ignoreCase = true)) continue
+            val output = File(target, name)
+            if (output.isFile && output.length() > 0L) continue
+            runCatching {
+                context.assets.open("$ASSET_CLASSPATH_DIR/$name").use { input ->
+                    output.outputStream().use { stream -> input.copyTo(stream) }
+                }
+            }
+        }
+    }
+
     /** Jars the runtime pack/user installed for the embedded JVM. */
     private fun runtimeClasspath(): List<String> {
         val directory = File(context.filesDir, CLASSPATH_DIR)
@@ -264,6 +289,8 @@ class AndroidGameHost(
         /** Result file written by `GameActivity` before it finishes. */
         const val RESULT_FILE = "game-session-result.json"
         const val CLASSPATH_DIR = "game-classpath"
+        /** Bundled Android LWJGL jars (`android-runtime` assets). */
+        private const val ASSET_CLASSPATH_DIR = "runtime/game-classpath"
         const val STAGE_PLAN = "game.stage.plan"
         const val STAGE_JVM = "game.stage.jvm"
     }

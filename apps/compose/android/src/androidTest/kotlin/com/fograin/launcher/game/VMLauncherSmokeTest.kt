@@ -56,7 +56,15 @@ class VMLauncherSmokeTest {
             jvmArgs = arrayOf("-Djava.class.path=${jar.absolutePath}"),
             mainClass = "HelloJvm",
             gameArgs = emptyArray(),
-            environment = emptyMap(),
+            // `libjli.so` and `libnio.so` resolve their siblings through
+            // `LD_LIBRARY_PATH`; JLI_Launch does not add the pack's `lib`
+            // directory on Android, so a bare invocation fails on libnet.so.
+            environment = mapOf(
+                "LD_LIBRARY_PATH" to listOf(
+                    File(packHome, "lib"),
+                    File(packHome, "lib/server"),
+                ).joinToString(":"),
+            ),
         )
 
         assertEquals("JLI_Launch must return the JVM exit code", 0, exitCode)

@@ -40,3 +40,6 @@ apps/compose/android-runtime/libs/
 
 # GL4ES / LWJGL binaries built by scripts/fetch-android-runtime-deps.sh.
 apps/compose/android-runtime/src/main/jniLibs/
+
+# LWJGL/FCL jars staged into the APK by scripts/fetch-lwjgl-android.sh.
+apps/compose/android-runtime/src/main/assets/runtime/

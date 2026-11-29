@@ -93,3 +93,28 @@ Java_com_fograin_launcher_runtime_GraphicsBridge_info(JNIEnv *env,
     }
     return result;
 }
+
+JNIEXPORT jlong JNICALL
+Java_com_fograin_launcher_runtime_GraphicsBridge_acquireWindow(
+    JNIEnv *env, jclass clazz, jobject surface) {
+    (void)clazz;
+    if (surface == NULL) {
+        return 0;
+    }
+    ANativeWindow *window = ANativeWindow_fromSurface(env, surface);
+    if (window == NULL) {
+        fograin_log(ANDROID_LOG_ERROR, "ANativeWindow_fromSurface returned NULL");
+        return 0;
+    }
+    return (jlong)(intptr_t)window;
+}
+
+JNIEXPORT void JNICALL
+Java_com_fograin_launcher_runtime_GraphicsBridge_releaseWindow(
+    JNIEnv *env, jclass clazz, jlong handle) {
+    (void)env;
+    (void)clazz;
+    if (handle != 0) {
+        ANativeWindow_release((ANativeWindow *)(intptr_t)handle);
+    }
+}

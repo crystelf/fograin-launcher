@@ -44,3 +44,26 @@ target_link_options(fograin_runtime PRIVATE
     -Wl,--no-undefined
     -Wl,-z,max-page-size=16384
 )
+
+# ---------------------------------------------------------------------------
+# LWJGL Android GLFW backend.
+#
+# LWJGL's Java `GLFW` class resolves these exported C symbols. The window is
+# still a logical window backed by an EGL pbuffer; attaching the game's
+# `ANativeWindow` is the next M2 step. Upstream has no Android GLFW backend,
+# so this small shim covers the entry points 1.20.1 and the launcher use.
+# ---------------------------------------------------------------------------
+add_library(glfw SHARED
+    lwjgl/glfw.c
+    log/log.c
+)
+target_include_directories(glfw PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(glfw EGL GLESv2 dl log android)
+set_target_properties(glfw PROPERTIES
+    OUTPUT_NAME glfw
+    C_VISIBILITY_PRESET default
+)
+target_link_options(glfw PRIVATE
+    -Wl,--no-undefined
+    -Wl,-z,max-page-size=16384
+)

@@ -1,0 +1,157 @@
+--- a/src/glx/hardext.c
++++ b/src/glx/hardext.c
+@@ -1,5 +1,10 @@
+ #include "hardext.h"
+ 
++#include <dlfcn.h>
++#ifndef GL_NUM_EXTENSIONS
++#define GL_NUM_EXTENSIONS 0x821D
++#endif
++
+ #include "../gl/debug.h"
+ #include "../gl/gl4es.h"
+ #include "../gl/init.h"
+@@ -249,10 +254,49 @@
+ #endif
+     tested = 1;
+     LOAD_GLES(glGetString);
++    // Fograin Android patch: `LIBGL_ES` only understands 1/2 and defaults to
++    // 2, but `libglfw` creates a GLES3 context. Detect the actual context so
++    // the GLSL 300 path (needed by Minecraft 1.20's GLSL 150 shaders) is used.
++    {
++        const char *gles_version = (const char *)gles_glGetString(GL_VERSION);
++        if (gles_version != NULL && strncmp(gles_version, "OpenGL ES 3", 11) == 0) {
++            hardext.esversion = 3;
++        }
++    }
+     LOAD_GLES(glGetIntegerv);
+     LOAD_GLES(glGetError);
+     // Now get extensions
+     const char *Exts = (const char *) gles_glGetString(GL_EXTENSIONS);
++    if (Exts == NULL) {
++        // GLES 3.0 removed glGetString(GL_EXTENSIONS); Minecraft's GL4ES
++        // backend runs on an ES3 context, so build the space-separated list
++        // from glGetStringi instead of crashing on strstr(NULL).
++        typedef const GLubyte *(*GetStringiFn)(GLenum, GLuint);
++        GetStringiFn get_stringi = (GetStringiFn)dlsym(RTLD_DEFAULT, "glGetStringi");
++        GLint extension_count = 0;
++        gles_glGetIntegerv(GL_NUM_EXTENSIONS, &extension_count);
++        if (get_stringi != NULL && extension_count > 0) {
++            static char extension_buffer[16384];
++            size_t offset = 0;
++            for (GLint index = 0; index < extension_count && offset + 2 < sizeof(extension_buffer); index++) {
++                const char *name = (const char *)get_stringi(GL_EXTENSIONS, (GLuint)index);
++                if (name == NULL) {
++                    continue;
++                }
++                size_t length = strlen(name);
++                if (offset + length + 2 >= sizeof(extension_buffer)) {
++                    break;
++                }
++                memcpy(extension_buffer + offset, name, length);
++                offset += length;
++                extension_buffer[offset++] = ' ';
++            }
++            extension_buffer[offset] = '\0';
++            Exts = extension_buffer;
++        } else {
++            Exts = "";
++        }
++    }
+     // Parse them!
+     #define S(A, B, C) if(strstr(Exts, A)) { hardext.B = 1; SHUT_LOGD("Extension %s detected%s",A, C?" and used\n":"\n"); } 
+     if(hardext.esversion>1) hardext.npot = 1;
+@@ -425,12 +469,24 @@
+     else if(strstr(vendor, "Imagination Technologies"))
+         hardext.vendor = VEND_IMGTEC;
+     if(hardext.esversion>1) {
+-        if(testGLSL("#version 120", 1))
+-            hardext.glsl120 = 1;
+-        if(testGLSL("#version 300 es", 0))
++        // Fograin Android patch: the stock probe injects
++        // `#extension require GL_IMG_uniform_buffer_object`, which the
++        // emulator does not advertise even on a GLES 3.1 context. That made
++        // glsl300es=0 and Minecraft's GLSL 150 shaders fell back to
++        // `#version 100`. Trust the EGL context version instead.
++        if (hardext.esversion >= 3) {
+             hardext.glsl300es = 1;
+-        if(testGLSL("#version 310 es", 1))
+-            hardext.glsl310es = 1;
++            // Prefer the ES 3.00 header: Minecraft's GLSL 150 sources are a
++            // better match than 3.10's stricter rules.
++            hardext.glsl310es = 0;
++        } else {
++            if(testGLSL("#version 120", 1))
++                hardext.glsl120 = 1;
++            if(testGLSL("#version 300 es", 0))
++                hardext.glsl300es = 1;
++            if(testGLSL("#version 310 es", 1))
++                hardext.glsl310es = 1;
++        }
+     }
+     if(hardext.glsl120) {
+         SHUT_LOGD("GLSL 120 supported and used\n");
+--- a/src/gl/shaderconv.c
++++ b/src/gl/shaderconv.c
+@@ -467,6 +467,24 @@
+     char* pHacked = ShaderHacks(pBuffer);
+     // preproc first
+     pBuffer = preproc(pHacked, comments, globals4es.shadernogles, &exts, &versionString);
++    // Fograin Android patch: Minecraft's vanilla shaders pass `ivec2` (the
++    // lightmap UV) to `texture()` and divide it by a float. Desktop GLSL 150
++    // allows the implicit int->float conversion; GLSL ES 3.00 does not.
++    {
++      int sz = (int)strlen(pBuffer);
++      pBuffer = gl4es_inplace_replace(pBuffer, &sz,
++          "sampler2D lightMap, ivec2 uv", "sampler2D lightMap, vec2 uv");
++      sz = (int)strlen(pBuffer);
++      pBuffer = gl4es_inplace_replace(pBuffer, &sz,
++          "minecraft_sample_lightmap(Sampler2, UV2)",
++          "minecraft_sample_lightmap(Sampler2, vec2(UV2))");
++      sz = (int)strlen(pBuffer);
++      pBuffer = gl4es_inplace_replace(pBuffer, &sz,
++          "texCoord2 = UV2;", "texCoord2 = vec2(UV2);");
++      sz = (int)strlen(pBuffer);
++      pBuffer = gl4es_inplace_replace(pBuffer, &sz,
++          "uv / 256.0", "vec2(uv) / 256.0");
++    }
+     if(pHacked!=pEntry && pHacked!=pBuffer)
+       free(pHacked);
+     // now comment all line starting with precision...
+@@ -492,20 +510,23 @@
+   int wanthighp = !fpeShader;
+   if(wanthighp && !hardext.highp) wanthighp = 0;
+   int versionHeader = 0;
+-  #if 0
+-  // support for higher glsl require much more work
+-  // around some keyword
+-  // like in/out that depend on the shader beeing vertex or fragment
+-  // and a few other little things...
+-  if(versionString && strcmp(versionString, "120")==0)
+-     version120 = 1;
+-  if(version120) {
+-    if(hardext.glsl120) versionHeader = 1;
+-    else if(hardext.glsl310es) versionHeader = 2;
+-    else if(hardext.glsl300es) { versionHeader = 3; /* location on uniform not supported ! */ }
+-    /* else no location or in / out are supported */
++  // Fograin Android patch: Minecraft 1.20.1 ships GLSL 150 shaders. GL4ES
++  // otherwise forces a `#version 100` header, leaving `in`/`out` and failing
++  // on a GLES2 compiler. On a GLES3 context use the ES 3.00/3.10 header so
++  // the original `in`/`out` qualifiers stay valid. This mirrors the shader
++  // path FCL's GL4ES build uses for modern Minecraft.
++  int shaderVersion = versionString ? atoi(versionString) : 0;
++  if (shaderVersion >= 130) {
++    if (hardext.glsl310es) {
++      versionHeader = 2;
++    } else if (hardext.glsl300es) {
++      versionHeader = 3;
++    }
++  } else if (shaderVersion == 120) {
++    if (hardext.glsl120) {
++      versionHeader = 1;
++    }
+   }
+-  #endif
+   //sprintf(GLESFullHeader, GLESHeader, (wanthighp && hardext.highp==1 && !isVertex)?GLESUseFragHighp:"", (wanthighp)?"highp":"mediump", (wanthighp)?"highp":"mediump");
+   sprintf(GLESFullHeader, GLESHeader[versionHeader], "", (wanthighp)?"highp":"mediump", (wanthighp)?"highp":"mediump");
+ 

@@ -19,6 +19,18 @@ object GraphicsBridge {
     @JvmStatic
     external fun createSurface(surface: Surface): Boolean
 
+    /**
+     * Returns an `ANativeWindow*` for [surface] that the game JVM's GLFW shim
+     * can consume. The caller owns the reference; release it with
+     * [releaseWindow] after the game exits.
+     */
+    @JvmStatic
+    external fun acquireWindow(surface: Surface): Long
+
+    /** Releases a handle returned by [acquireWindow]. */
+    @JvmStatic
+    external fun releaseWindow(handle: Long)
+
     /** Updates the viewport after a resize. */
     @JvmStatic
     external fun resize(width: Int, height: Int)

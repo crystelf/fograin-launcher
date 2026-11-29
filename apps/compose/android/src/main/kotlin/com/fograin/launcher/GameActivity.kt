@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
+import android.view.Surface
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -28,6 +29,7 @@ import com.fograin.launcher.platform.AppRuntime
 import com.fograin.launcher.platform.CoreLaunchPlan
 import com.fograin.launcher.platform.CoreLaunchPlanResponse
 import com.fograin.launcher.platform.CoreSessionResult
+import com.fograin.launcher.runtime.GraphicsBridge
 import com.fograin.launcher.settings.ThemeMode
 import com.fograin.launcher.ui.theme.FograinTheme
 import org.jetbrains.compose.resources.ExperimentalResourceApi
@@ -60,6 +62,11 @@ class GameActivity : ComponentActivity() {
     private var glInfo: List<String> = emptyList()
     private var finished = false
     private var startedAtMs = 0L
+    private var runtimeStarted = false
+    private var pendingSurface: Surface? = null
+    private var nativeWindowHandle: Long? = null
+    private val isGamePlan: Boolean
+        get() = plan?.mainClass?.startsWith("net.minecraft.") == true
     private val runtime: GameRuntime = JvmGameRuntime()
     private val splash = SplashRenderer(
         onReady = { info ->
@@ -117,8 +124,18 @@ class GameActivity : ComponentActivity() {
                         runtime.stop()
                         finishGame()
                     },
-                    onSurfaceAvailable = { surface -> splash.start(surface) },
-                    onSurfaceDestroyed = { splash.stop() },
+                    onSurfaceAvailable = { surface ->
+                        pendingSurface = surface
+                        if (isGamePlan) {
+                            startRuntime()
+                        } else {
+                            splash.start(surface)
+                        }
+                    },
+                    onSurfaceDestroyed = {
+                        pendingSurface = null
+                        if (!isGamePlan) splash.stop()
+                    },
                     glInfo = glInfo,
                 )
             }
@@ -130,41 +147,69 @@ class GameActivity : ComponentActivity() {
         if (plan == null) {
             failureKey = "error.launch.plan_missing"
             failureDetail = intent.getStringExtra(EXTRA_PLAN_PATH)
-        } else {
-            runtime.start(
-                plan = requireNotNull(plan),
-                listener = object : GameRuntime.Listener {
-                    override fun onStage(stage: String) {
-                        runOnUiThread { this@GameActivity.stage = stage }
-                    }
-
-                    override fun onReady() {
-                        runOnUiThread {
-                            ready = true
-                            stage = STAGE_RUNNING
-                        }
-                    }
-
-                    override fun onFailure(messageKey: String, detail: String?) {
-                        runOnUiThread {
-                            failureKey = messageKey
-                            failureDetail = detail
-                        }
-                    }
-
-                    override fun onExit(exitCode: Int) {
-                        runOnUiThread {
-                            if (exitCode == 0) {
-                                finishGame()
-                            } else {
-                                failureKey = "error.launch.exit_code"
-                                failureDetail = "exit code $exitCode"
-                            }
-                        }
-                    }
-                },
-            )
+        } else if (!isGamePlan) {
+            // Non-graphic JVM smoke (HelloJvm): no surface is required.
+            startRuntime()
         }
+    }
+
+    /**
+     * Starts the embedded JVM once, handing the current Surface to the game's
+     * GLFW shim as `ANativeWindow*`. The shim creates its own EGL window
+     * surface, so the splash renderer must not own an EGL context for the same
+     * surface; game plans skip the splash entirely.
+     */
+    private fun startRuntime() {
+        if (runtimeStarted) return
+        val current = plan ?: return
+        val game = isGamePlan
+        val surface = pendingSurface
+        if (game && surface == null) return
+        val env = HashMap(current.env)
+        if (game && surface != null) {
+            val handle = GraphicsBridge.acquireWindow(surface)
+            if (handle == 0L) {
+                failureKey = "error.game.graphics_unavailable"
+                failureDetail = "ANativeWindow_fromSurface returned NULL"
+                return
+            }
+            nativeWindowHandle = handle
+            env["FOGRAIN_NATIVE_WINDOW"] = handle.toString()
+        }
+        runtimeStarted = true
+        runtime.start(
+            plan = current.copy(env = env),
+            listener = object : GameRuntime.Listener {
+                override fun onStage(stage: String) {
+                    runOnUiThread { this@GameActivity.stage = stage }
+                }
+
+                override fun onReady() {
+                    runOnUiThread {
+                        ready = true
+                        stage = STAGE_RUNNING
+                    }
+                }
+
+                override fun onFailure(messageKey: String, detail: String?) {
+                    runOnUiThread {
+                        failureKey = messageKey
+                        failureDetail = detail
+                    }
+                }
+
+                override fun onExit(exitCode: Int) {
+                    runOnUiThread {
+                        if (exitCode == 0) {
+                            finishGame()
+                        } else {
+                            failureKey = "error.launch.exit_code"
+                            failureDetail = "exit code $exitCode"
+                        }
+                    }
+                }
+            },
+        )
     }
 
     /** Set by [BackHandler]; kept outside composition to avoid local state. */
@@ -182,6 +227,8 @@ class GameActivity : ComponentActivity() {
 
     override fun onDestroy() {
         splash.stop()
+        nativeWindowHandle?.let { GraphicsBridge.releaseWindow(it) }
+        nativeWindowHandle = null
         super.onDestroy()
     }
 
@@ -229,6 +276,8 @@ class GameActivity : ComponentActivity() {
         if (finished) return
         finished = true
         splash.stop()
+        nativeWindowHandle?.let { GraphicsBridge.releaseWindow(it) }
+        nativeWindowHandle = null
         val instanceId = intent.getStringExtra(EXTRA_INSTANCE_ID)
             ?: plan?.instanceId
             ?: ""

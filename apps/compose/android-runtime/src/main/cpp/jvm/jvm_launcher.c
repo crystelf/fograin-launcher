@@ -8,9 +8,13 @@
 // The function is called from a dedicated Java thread with a large stack and
 // returns the process exit code. It never returns to a usable UI: the `:game`
 // process is torn down afterwards.
+//
+// The JRE preload/JAVA_HOME setup follows FCL's `jre_launcher.c` (FCL-Team/
+// FoldCraftLauncher); the implementation here is independent.
 
 #include <dlfcn.h>
 #include <jni.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -46,6 +50,87 @@ static void free_argv(char **argv, int argc) {
         free(argv[index]);
     }
     free(argv);
+}
+
+/// Returns the runtime home for a `lib/.../server/libjvm.so` path.
+///
+/// The pack layout is `home/lib/server/libjvm.so` or
+/// `home/lib/<arch>/server/libjvm.so`, so the first `/lib/` is the anchor.
+/// The caller owns the returned string.
+static char *java_home_from_jvm(const char *jvm_path) {
+    const char *anchor = jvm_path == NULL ? NULL : strstr(jvm_path, "/lib/");
+    if (anchor == NULL) {
+        return NULL;
+    }
+    size_t length = (size_t)(anchor - jvm_path);
+    char *home = malloc(length + 1);
+    if (home == NULL) {
+        return NULL;
+    }
+    memcpy(home, jvm_path, length);
+    home[length] = '\0';
+    return home;
+}
+
+/// Appends the pack's library directories to `LD_LIBRARY_PATH`.
+///
+/// `libjli.so` loads `libjvm.so` lazily; without the pack's `lib` directory on
+/// the search path it falls back to exec'ing `$JAVA_HOME/bin/java`, which
+/// cannot work in the game process.
+static void extend_library_path(const char *java_home, const char *jvm_path,
+                                const char *jli_path) {
+    const char *existing = getenv("LD_LIBRARY_PATH");
+    size_t needed = strlen(java_home) * 2 + 64;
+    if (existing != NULL) {
+        needed += strlen(existing) + 1;
+    }
+    if (jvm_path != NULL) {
+        needed += strlen(jvm_path) + 1;
+    }
+    if (jli_path != NULL) {
+        needed += strlen(jli_path) + 1;
+    }
+    char *value = calloc(needed, 1);
+    if (value == NULL) {
+        return;
+    }
+    // The JRE's `lib` and `lib/server` cover libnet/libnio/libjvm; the JLI and
+    // JVM directories cover packs that keep `libjli.so` in a `jli/` subdir.
+    snprintf(value, needed, "%s/lib:%s/lib/server%s%s", java_home, java_home,
+             existing == NULL || existing[0] == '\0' ? "" : ":",
+             existing == NULL ? "" : existing);
+    setenv("LD_LIBRARY_PATH", value, 1);
+    free(value);
+}
+
+/// Preloads the JRE libraries the embedded launcher needs.
+///
+/// FCL does the same before `JLI_Launch` (see `jre_launcher.c` and
+/// `FCLauncher.setUpJavaRuntime`). Without `libjvm.so` already loaded,
+/// `JLI_Launch` tries to exec the pack's `bin/java` and the app process dies.
+static void preload_jre(const char *java_home, const char *jvm_path) {
+    static const char *const libraries[] = {
+        "libjava.so", "libnet.so", "libnio.so", "libzip.so", "libjimage.so",
+        "libverify.so", "libfreetype.so", "libfontmanager.so",
+        "libawt.so", "libawt_headless.so", "libjsig.so",
+    };
+    void *handle = dlopen(jvm_path, RTLD_NOW | RTLD_GLOBAL);
+    if (handle == NULL) {
+        fograin_log(ANDROID_LOG_ERROR, "dlopen(%s) failed: %s", jvm_path,
+                    dlerror());
+    }
+    for (size_t index = 0; index < sizeof(libraries) / sizeof(libraries[0]);
+         index++) {
+        char path[PATH_MAX];
+        snprintf(path, sizeof(path), "%s/lib/%s", java_home, libraries[index]);
+        // Optional libraries (AWT, font manager) may be absent in a headless
+        // pack; log at info and keep going.
+        void *library = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
+        if (library == NULL) {
+            fograin_log(ANDROID_LOG_INFO, "optional JRE library missing: %s",
+                        path);
+        }
+    }
 }
 
 /// Builds `java <jvmArgs> <mainClass> <gameArgs>`.
@@ -220,8 +305,24 @@ static int launch_with_jni(JavaVM **jvm_out, JNIEnv **env_out, void *jvm_library
         return -1;
     }
     jclass string_class = (*env)->FindClass(env, "java/lang/String");
+    // Everything after the main class is a game argument; the JNI fallback
+    // must forward it, or Minecraft's joptsimple parser reports missing
+    // required options (accessToken, version, …).
+    int main_index = -1;
+    for (int index = 1; index < argc; index++) {
+        if (strcmp(argv[index], main_class) == 0) {
+            main_index = index;
+            break;
+        }
+    }
+    int game_count = main_index < 0 ? 0 : argc - main_index - 1;
     jobjectArray arguments =
-        (*env)->NewObjectArray(env, 0, string_class, NULL);
+        (*env)->NewObjectArray(env, game_count, string_class, NULL);
+    for (int index = 0; index < game_count; index++) {
+        jstring argument = (*env)->NewStringUTF(env, argv[main_index + 1 + index]);
+        (*env)->SetObjectArrayElement(env, arguments, index, argument);
+        (*env)->DeleteLocalRef(env, argument);
+    }
     (*env)->CallStaticVoidMethod(env, clazz, main_method, arguments);
     if ((*env)->ExceptionCheck(env)) {
         (*env)->ExceptionDescribe(env);
@@ -274,8 +375,25 @@ Java_com_fograin_launcher_runtime_VMLauncher_launch(
     }
 
     int exit_code = -1;
+    char *java_home = java_home_from_jvm(jvm_path);
+    if (java_home != NULL) {
+        // The pack's `libjli`/`libjvm` expect `JAVA_HOME`, the sibling
+        // libraries already loaded and the pack's `lib` directory on the
+        // search path. FCL's `jre_launcher.c` preloads the same set before
+        // calling `JLI_Launch`.
+        setenv("JAVA_HOME", java_home, 1);
+        extend_library_path(java_home, jvm_path, jli_path);
+        preload_jre(java_home, jvm_path);
+    }
+
     void *jli_handle = NULL;
-    if (jli_path != NULL) {
+    // The Android runtime packs FCL ships are patched to exec `bin/java` from
+    // `JAVA_HOME` when `JLI_Launch` cannot find a preloaded JVM. App-private
+    // files are not executable under SELinux, so the default is the
+    // `JNI_CreateJavaVM` path. Set `FOGRAIN_USE_JLI=1` for packs that are known
+    // to run fully in-process.
+    const char *use_jli = getenv("FOGRAIN_USE_JLI");
+    if (jli_path != NULL && use_jli != NULL && strcmp(use_jli, "1") == 0) {
         jli_handle = dlopen(jli_path, RTLD_NOW | RTLD_GLOBAL);
         if (jli_handle == NULL) {
             fograin_log(ANDROID_LOG_WARN, "dlopen(%s) failed: %s", jli_path,
@@ -289,6 +407,7 @@ Java_com_fograin_launcher_runtime_VMLauncher_launch(
             exit_code = launch(argc, argv, 0, NULL, 0, NULL, NULL, NULL, "java",
                                "java", JNI_FALSE, JNI_FALSE, JNI_FALSE, 0);
             fograin_log(ANDROID_LOG_INFO, "JLI_Launch returned %d", exit_code);
+            free(java_home);
             free_argv(argv, argc);
             free(jvm_path);
             free(jli_path);
@@ -303,6 +422,7 @@ Java_com_fograin_launcher_runtime_VMLauncher_launch(
     JavaVM *vm = NULL;
     JNIEnv *vm_env = NULL;
     exit_code = launch_with_jni(&vm, &vm_env, jvm_path, argv, argc, main);
+    free(java_home);
     free_argv(argv, argc);
     free(jvm_path);
     free(jli_path);
