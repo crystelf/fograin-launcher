@@ -95,6 +95,7 @@ import com.fograin.launcher.resources.community_profile_notes
 import com.fograin.launcher.resources.community_profile_unfollow
 import com.fograin.launcher.resources.community_retry
 import com.fograin.launcher.resources.home_fallback
+import com.fograin.launcher.ui.components.LightStatusBarIcons
 import com.fograin.launcher.ui.components.LocalPageHeaderTopInset
 import com.fograin.launcher.ui.components.LocalWindowControlsInset
 import com.fograin.launcher.ui.components.PageHeaderBackTag
@@ -111,6 +112,13 @@ const val CommunityFollowButtonTag: String = "community-follow-button"
 
 /** Width of the profile column, including its 20 dp side padding. */
 internal val ProfileContentMaxWidth: Dp = 760.dp
+
+/**
+ * Collapse fraction at which the app bar has painted enough of the page
+ * surface for the theme's status icons to stay legible. Before it the bar is
+ * translucent over the cover, whose top veil is dark, so the icons are light.
+ */
+private const val ProfileBarSurfaceIconsAt = 0.65f
 
 /** Keeps white identity text legible when a cover is bright around the middle. */
 private val ProfileIdentityShadow = Shadow(
@@ -146,6 +154,9 @@ internal fun ProfileTopBar(
     val tintMix = ((progress - 0.35f) / 0.30f).coerceIn(0f, 1f)
     val contentColor = lerp(Color.White, scheme.onSurface, tintMix)
     val compactIdentityVisible = progress > 0.2f
+    // The cover runs under the status bar; its dark veil needs white icons.
+    // Once the bar turns into the page surface the theme takes over again.
+    LightStatusBarIcons(enabled = progress < ProfileBarSurfaceIconsAt)
 
     Column(
         modifier = Modifier
@@ -291,9 +302,6 @@ internal fun ProfileHero(
     val density = LocalDensity.current
     val topInset = LocalPageHeaderTopInset.current
     val windowControlsInset = LocalWindowControlsInset.current
-    val statusBarHeight = with(density) {
-        WindowInsets.statusBars.getTop(density).toDp()
-    }
     val topScrimHeight = with(density) {
         (height * 0.52f).coerceIn(170.dp, 320.dp).toPx()
     }
@@ -356,17 +364,9 @@ internal fun ProfileHero(
                         ),
                     ),
             )
-            // On Android, light-theme status icons are dark; give their strip
-            // a light backing while the black veil sits below it. Desktop has
-            // no status bar, so the image stays uninterrupted.
-            if (!darkSurface && statusBarHeight > 0.dp) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(statusBarHeight)
-                        .background(scheme.surface.copy(alpha = 0.90f)),
-                )
-            }
+            // The status bar stays transparent over the cover. The top bar
+            // switches its icons to light while this dark veil is underneath,
+            // so no light strip has to interrupt the image.
             // Windows draws its caption controls in the theme's dark-on-light
             // colours; keep a light backing behind just that strip so they do
             // not disappear over the black veil in light theme. macOS traffic

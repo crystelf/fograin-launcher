@@ -39,8 +39,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.fograin.launcher.community.CommunityFile
 import com.fograin.launcher.resources.Res
@@ -51,6 +49,7 @@ import com.fograin.launcher.resources.community_previous_media
 import com.fograin.launcher.resources.community_sensitive
 import com.fograin.launcher.resources.community_show_media
 import com.fograin.launcher.resources.community_video
+import com.fograin.launcher.ui.components.EdgeToEdgeDialog
 import org.jetbrains.compose.resources.stringResource
 
 const val CommunityMediaViewerTag: String = "community-media-viewer"
@@ -349,10 +348,7 @@ fun CommunityMediaViewer(
     }
     val file = files[index]
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    EdgeToEdgeDialog(onDismissRequest = onDismiss) {
         Box(
             modifier = Modifier
                 .fillMaxSize()

@@ -45,7 +45,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
@@ -57,14 +56,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.fograin.launcher.platform.platformServices
 import com.fograin.launcher.resources.Res
 import com.fograin.launcher.resources.community_image
 import com.fograin.launcher.resources.community_login_close
 import com.fograin.launcher.resources.community_save_media
+import com.fograin.launcher.ui.components.EdgeToEdgeDialog
 import com.fograin.launcher.ui.components.FograinMotion
 import kotlin.math.abs
 import kotlinx.coroutines.Job
@@ -364,10 +362,7 @@ fun CommunityImageDialog(
     onDismiss: () -> Unit,
     title: String = name,
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    EdgeToEdgeDialog(onDismissRequest = onDismiss) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -407,25 +402,20 @@ internal fun MediaViewerTopBar(
     // The viewer is a dialog window: on macOS its content starts at the top
     // edge under the traffic lights, so reserve the title-bar strip here.
     val titleBarInset = if (platformName == "macos") 40.dp else 0.dp
-    val lightSurface = MaterialTheme.colorScheme.surface.luminance() > 0.5f
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = Color.Black.copy(alpha = 0.42f),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            // The viewer is edge to edge and black: the status strip is just
+            // space for the system icons, never a light backing. The dialog's
+            // own window asks for light icons in [EdgeToEdgeDialog].
             if (statusBarInset > 0.dp) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(statusBarInset)
-                        .background(
-                            if (lightSurface) {
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
-                            } else {
-                                Color.Transparent
-                            },
-                        ),
+                        .height(statusBarInset),
                 )
             }
             if (titleBarInset > 0.dp) {
