@@ -19,7 +19,8 @@ never link against it.
 - Expose renderer selection (GL4ES by default) and GL vendor/renderer/version
   strings.
 - Redirect the game's `stdout`/`stderr` into the session log.
-- Own the native input queue (M3).
+- Own the native input queue, its key/mouse/cursor state and the frame counter
+  consumed by the in-game HUD.
 
 It must not contain Compose screens, instance/download/account logic or the
 Rust core; those live in `:shared` and `:android`.
@@ -58,6 +59,34 @@ The embedded OpenJDK predates Android's tagged heap pointers; without this the
 VM's `free()` aborts with "Pointer tag ... was truncated" (the same setting
 FCL uses).
 
+## M3 input bridge
+
+Input crosses three layers without a Binder hop:
+
+```text
+Compose overlay (:game process)
+  -> InputBridge JNI in libfograin_runtime
+  -> fixed-size native queue + key/mouse/cursor state
+  -> glfwPollEvents in libglfw (game JVM thread)
+  -> LWJGL libffi callbacks -> Minecraft
+```
+
+`libfograin_runtime` is loaded by ART; `libglfw` links to it and is loaded by
+the game JVM, so both see the same queue. The queue drops events until the game
+has called `glfwPollEvents` once (its callbacks are installed by then), and
+`releaseAll` queues synthetic key-up/mouse-up events so opening a drawer or
+pausing cannot leave a control stuck.
+
+The GLFW shim also fires the window-size, framebuffer-size and focus callbacks
+once when the game registers them. Android has no window manager resize step:
+the surface is already 2400x1080, but Minecraft seeds its GUI width from the
+config and only updates it from the callback. Without that notification mouse
+clicks are transformed against 854x480 and land off-screen.
+
+`libglfw` reports frames through `fograin_frame_tick`; `InputBridge.frameCount`
+feeds the FPS pill. The in-game Compose UI (controls, drawers, chat, log,
+editor later) lives in `:android`, not here.
+
 ## Build
 
 ```bash
@@ -93,9 +122,13 @@ the real launcher UI ("Play" → `GameActivity`).
 
 ## Known gaps
 
-- Input is still M3 (`libglfw` stores callbacks but does not fire them).
 - Surface rotation/rebuild keeps the first surface; the lifecycle work is the
-  next M2 item.
+  next M2 item. The overlay re-lays-out, but the game's EGL surface is still
+  bound to the first `ANativeWindow`.
+- The control editor, gamepad and gyroscope mapping are M4/M5; M3 ships the
+  default layout and the touch/mouse/keyboard path.
+- Renderer selection is a launcher setting and takes effect on the next launch;
+  the debug drawer is read-only.
 - GL4ES 1.1.6 needs the shader patch for Minecraft 1.20's GLSL 150 shaders;
   the Minecraft jar itself is never modified.
 - The JRE pack is not bundled; only the runtime-pack index installs it.
