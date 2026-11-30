@@ -77,7 +77,7 @@ class JvmGameRuntime : GameRuntime {
 
     private companion object {
         const val STAGE_JVM = "game.stage.jvm"
-        const val RESULT_GRACE_MS = 400L
+        const val RESULT_GRACE_MS = 1_200L
         const val JVM_STACK_BYTES = 16L * 1024 * 1024
     }
 }

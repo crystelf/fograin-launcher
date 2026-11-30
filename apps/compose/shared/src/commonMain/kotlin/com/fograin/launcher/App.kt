@@ -50,6 +50,12 @@ fun App(
      * creates its own [AppModel] through the other overload.
      */
     gameHost: GameHost = NoopGameHost,
+    /**
+     * Bumped when the host re-applied the app locale after a configuration
+     * change. Compose resource lookups are not reactive to the platform locale,
+     * so the subtree is re-keyed to make every `stringResource` re-read.
+     */
+    resourceGeneration: Int = 0,
 ) {
     val platform = remember { platformServices() }
     val scope = rememberCoroutineScope()
@@ -59,7 +65,7 @@ fun App(
     LaunchedEffect(model, checkForUpdates) {
         if (checkForUpdates) model.checkForUpdates(initial = true)
     }
-    App(model)
+    App(model = model, resourceGeneration = resourceGeneration)
 }
 
 /** Which top-level surface replaces the shell for the current state. */
@@ -78,7 +84,7 @@ private enum class RootPage {
  * Android back gesture and Escape all go through the single handler below.
  */
 @Composable
-fun App(model: AppModel) {
+fun App(model: AppModel, resourceGeneration: Int = 0) {
     val state by model.state.collectAsState()
     val platform = remember { platformServices() }
     // The import page replaces the shell, so it must reserve the macOS
@@ -99,7 +105,7 @@ fun App(model: AppModel) {
     }
 
     FograinTheme(themeMode = state.theme, accent = state.accent.value) {
-        AppLocale(language = state.language) {
+        AppLocale(language = state.language, generation = resourceGeneration) {
             // A themed background behind the page transition. Without it the
             // window's default (white) surface shows through the slide/fade
             // for a frame when opening or closing settings.

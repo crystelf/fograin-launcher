@@ -1,5 +1,6 @@
 package com.fograin.launcher.game
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -9,6 +10,7 @@ import com.fograin.launcher.GameActivity
 import com.fograin.launcher.platform.CoreClient
 import com.fograin.launcher.platform.CoreException
 import com.fograin.launcher.platform.CoreLaunchPlanResponse
+import com.fograin.launcher.platform.CoreLauncherSettings
 import com.fograin.launcher.platform.CoreSessionResult
 import com.fograin.launcher.platform.GameCapabilities
 import com.fograin.launcher.platform.GameHost
@@ -92,8 +94,17 @@ class AndroidGameHost(
         // copy them into the private classpath directory before `launch.plan`
         // enumerates it. The JRE is likewise bundled and extracted on first
         // use; passing its path keeps `launch.plan` offline.
+        // A result left by a session whose callback never arrived must not be
+        // attributed to this new one; `recoverPendingResult` runs on resume.
+        File(context.filesDir, RESULT_FILE).delete()
         seedGameClasspath()
         val bundledRuntime = withContext(Dispatchers.IO) { BundledRuntime.ensure(context) }
+        // The launcher owns the `[android]` config; the `:game` process has no
+        // CoreClient, so the effective defaults travel with the plan and seed
+        // the in-game settings store on first launch.
+        val launcherSettings = runCatching {
+            core.rpc("settings.get").decode<CoreLauncherSettings>()
+        }.onFailure { Log.w(TAG, "settings.get failed; using defaults", it) }.getOrNull()
         mutableSessions.value = GameSessionState.Preparing(request.instanceId, STAGE_PLAN)
         val response = try {
             val payload = core.rpc(
@@ -131,7 +142,8 @@ class AndroidGameHost(
             )
             throw error
         }
-        val file = writePlan(response)
+        val enriched = response.copy(android = launcherSettings?.android)
+        val file = writePlan(enriched)
         Log.i(TAG, "plan written: ${file.absolutePath} (${file.length()} bytes, main=${response.plan.mainClass})")
         planFile = file
         runningInstanceId = request.instanceId
@@ -145,16 +157,20 @@ class AndroidGameHost(
             // The JSON is also passed in the intent: the `:game` process can
             // race a second activity instance reading/deleting the file, and
             // the plan is small enough (tens of KiB) for a Binder extra.
-            putExtra(GameActivity.EXTRA_PLAN_JSON, json.encodeToString(response))
+            putExtra(GameActivity.EXTRA_PLAN_JSON, json.encodeToString(enriched))
             putExtra(GameActivity.EXTRA_PLAN_PATH, file.absolutePath)
             putExtra(GameActivity.EXTRA_INSTANCE_ID, request.instanceId)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(GameActivity.EXTRA_ACCENT, launcherSettings?.accent ?: "auto")
+            putExtra(GameActivity.EXTRA_LANGUAGE, launcherSettings?.language ?: "system")
         }
         val attached = launcher
         if (attached != null) {
+            // No `FLAG_ACTIVITY_NEW_TASK`: `ActivityResultLauncher` uses
+            // `startActivityForResult`, and NEW_TASK makes the system cancel
+            // the request immediately with a fake RESULT_CANCELED.
             attached.launch(intent)
         } else {
-            context.startActivity(intent)
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 
@@ -185,22 +201,77 @@ class AndroidGameHost(
         val result = readResult(resultPath)
         val playSeconds = result?.playSeconds
             ?: ((System.currentTimeMillis() - startedAtMs) / 1000).coerceAtLeast(0)
+        Log.i(
+            TAG,
+            "session result: resultCode=$resultCode path=$resultPath " +
+                "code=${result?.exitCode} key=${result?.messageKey} play=$playSeconds",
+        )
+        clearLocalSession()
+        if (resultPath != null) {
+            File(resultPath).delete()
+        }
+        reportSession(instanceId, result, playSeconds, resultCode)
+    }
+
+    /**
+     * Reports a session that finished while the launcher was in the background
+     * and whose Activity Result never arrived.
+     *
+     * The `:game` process can be killed by the system before the result reaches
+     * `MainActivity` (or the launcher itself can be recreated). The result file
+     * is written before `finish()`, so any file still on disk represents an
+     * unreported session. Called from `MainActivity.onResume`.
+     */
+    fun recoverPendingResult() {
+        val file = File(context.filesDir, RESULT_FILE)
+        if (!file.isFile) return
+        val result = readResult(file.absolutePath)
+        if (result == null) {
+            file.delete()
+            return
+        }
+        val instanceId = result.instanceId.ifBlank { runningInstanceId ?: run { file.delete(); return } }
+        Log.i(
+            TAG,
+            "recover result: instance=$instanceId code=${result.exitCode} " +
+                "key=${result.messageKey} play=${result.playSeconds}",
+        )
+        clearLocalSession()
+        file.delete()
+        reportSession(instanceId, result, result.playSeconds, Activity.RESULT_OK)
+    }
+
+    private fun clearLocalSession() {
         runningInstanceId = null
         startedAtMs = 0
         planFile?.delete()
         planFile = null
         File(context.filesDir, RESULT_FILE).delete()
-        if (resultPath != null) {
-            File(resultPath).delete()
-        }
+    }
 
+    private fun reportSession(
+        instanceId: String,
+        result: CoreSessionResult?,
+        playSeconds: Long,
+        resultCode: Int,
+    ) {
         scope.launch {
+            val reportedCode = result?.exitCode
+                ?: if (resultCode == Activity.RESULT_OK) 0 else -1
+            Log.i(
+                TAG,
+                "report session: instance=$instanceId code=$reportedCode play=$playSeconds",
+            )
             try {
                 core.rpc(
                     "session.report",
                     buildJsonObject {
                         put("instanceId", instanceId)
-                        put("exitCode", result?.exitCode ?: if (resultCode == android.app.Activity.RESULT_OK) 0 else -1)
+                        put(
+                            "exitCode",
+                            result?.exitCode
+                                ?: if (resultCode == Activity.RESULT_OK) 0 else -1,
+                        )
                         put("playSeconds", playSeconds)
                         result?.logPath?.let { put("logPath", it) }
                         result?.renderer?.let { put("renderer", it) }

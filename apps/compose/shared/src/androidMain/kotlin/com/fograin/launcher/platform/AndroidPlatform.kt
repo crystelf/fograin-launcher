@@ -36,8 +36,16 @@ object AndroidPlatform {
     private var preferences: android.content.SharedPreferences? = null
 
     /** Must run before the first core call (MainActivity does this in onCreate). */
+    @Volatile
+    private var currentActivity: Context? = null
+
     fun install(context: Context) {
         appContext = context.applicationContext
+        // Keep the Activity too: the platform locale must be applied to the
+        // Activity's resources, which is what Compose resolves strings from.
+        // Updating only the application context left rotated Activities on the
+        // system language (mixed-language screens after returning from a game).
+        currentActivity = context
         preferences = null
     }
 
@@ -119,6 +127,8 @@ object AndroidPlatform {
     }
 
     internal fun contextOrNull(): Context? = appContext
+
+    internal fun activityContextOrNull(): Context? = currentActivity
 
     internal fun sharedPreferences(): android.content.SharedPreferences? {
         val context = appContext ?: return null

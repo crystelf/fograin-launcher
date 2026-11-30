@@ -4,7 +4,9 @@
 // from the shared library and calls them through the generated JNI
 // trampolines. The window is logical: the actual EGL surface is a 1×1 pbuffer
 // until the game runtime attaches an `ANativeWindow` (M2 surface lifecycle).
-// Input callbacks are stored but not fired yet; M3 owns the input queue.
+// Input callbacks are invoked from `glfwPollEvents`, which drains the queue
+// owned by `libfograin_runtime` (M3). The queue is fed by the Compose overlay
+// in the same process; callbacks therefore run on the game's own thread.
 //
 // Only the functions the launcher and 1.20.1 use are implemented. Missing
 // symbols resolve to NULL because the plan sets
@@ -25,7 +27,9 @@
 #include <string.h>
 #include <time.h>
 
+#include "input/input.h"
 #include "log/log.h"
+#include "metrics/metrics.h"
 
 #define GLFWAPI __attribute__((visibility("default")))
 
@@ -91,6 +95,10 @@ typedef struct {
     int refreshRate;
 } GLFWvidmode;
 
+typedef void (*GLFWwindowsizefun)(GLFWwindow *, int, int);
+typedef void (*GLFWframebuffersizefun)(GLFWwindow *, int, int);
+typedef void (*GLFWwindowfocusfun)(GLFWwindow *, int);
+
 struct GLFWwindow {
     int width;
     int height;
@@ -114,6 +122,7 @@ static int g_sticky_keys = 0;
 static int g_sticky_mouse = 0;
 static int g_raw_mouse = 0;
 static GLFWwindow *g_current = NULL;
+static GLFWwindow *g_main_window = NULL;
 static char g_clipboard[4096];
 
 static EGLDisplay g_display = EGL_NO_DISPLAY;
@@ -313,6 +322,7 @@ static int ensure_egl(int width, int height) {
 
 GLFWAPI int glfwInit(void) {
     g_initialized = 1;
+    fograin_input_set_cursor_mode(g_cursor_mode);
     fograin_log(ANDROID_LOG_INFO, "GLFW init (self-built Android backend)");
     return GLFW_TRUE;
 }
@@ -333,7 +343,10 @@ GLFWAPI void glfwTerminate(void) {
     g_surface = EGL_NO_SURFACE;
     g_egl_ready = 0;
     g_current = NULL;
+    g_main_window = NULL;
     g_initialized = 0;
+    fograin_input_set_ready(0);
+    fograin_input_release_all();
 }
 
 GLFWAPI void glfwGetVersion(int *major, int *minor, int *revision) {
@@ -417,6 +430,8 @@ GLFWAPI GLFWwindow *glfwCreateWindow(int width, int height, const char *title,
     window->height = g_native_window != NULL ? g_native_height : (height > 0 ? height : 480);
     window->visible = 1;
     window->focused = 1;
+    g_main_window = window;
+    fograin_input_set_window_size(window->width, window->height);
     return window;
 }
 
@@ -426,6 +441,9 @@ GLFWAPI void glfwDestroyWindow(GLFWwindow *window) {
     }
     if (g_current == window) {
         g_current = NULL;
+    }
+    if (g_main_window == window) {
+        g_main_window = NULL;
     }
     free(window);
 }
@@ -480,6 +498,7 @@ GLFWAPI void glfwSetWindowSize(GLFWwindow *window, int width, int height) {
     if (window != NULL) {
         window->width = width;
         window->height = height;
+        fograin_input_set_window_size(width, height);
         if (window == g_current && ensure_egl(width, height)) {
             eglMakeCurrent(g_display, g_surface, g_surface, g_context);
         }
@@ -665,6 +684,7 @@ GLFWAPI void glfwSwapBuffers(GLFWwindow *window) {
     (void)window;
     if (g_surface != EGL_NO_SURFACE) {
         eglSwapBuffers(g_display, g_surface);
+        fograin_frame_tick();
     }
 }
 
@@ -691,10 +711,73 @@ GLFWAPI void *glfwGetProcAddress(const char *name) {
 }
 
 // ---------------------------------------------------------------------------
+// Input dispatch
+//
+// LWJGL callbacks are libffi closures (native function pointers) with the
+// standard GLFW C signatures, so the shim can call them like any C function.
+// `fograin_input_drain` releases its mutex before invoking the callback, which
+// allows a callback to call `glfwSetInputMode` or `glfwGetKey` safely.
+// ---------------------------------------------------------------------------
+
+typedef void (*GLFWkeyfun)(GLFWwindow *, int, int, int, int);
+typedef void (*GLFWcharfun)(GLFWwindow *, unsigned int);
+typedef void (*GLFWcharmodsfun)(GLFWwindow *, unsigned int, int);
+typedef void (*GLFWmousebuttonfun)(GLFWwindow *, int, int, int);
+typedef void (*GLFWcursorposfun)(GLFWwindow *, double, double);
+typedef void (*GLFWscrollfun)(GLFWwindow *, double, double);
+
+static void dispatch_input_event(const fograin_input_event *event, void *user) {
+    (void)user;
+    GLFWwindow *window = g_current != NULL ? g_current : g_main_window;
+    switch (event->type) {
+        case FOGRAIN_INPUT_KEY:
+            if (g_key_callback != NULL) {
+                ((GLFWkeyfun)g_key_callback)(window, event->key, event->scancode,
+                                             event->action, event->mods);
+            }
+            break;
+        case FOGRAIN_INPUT_CHAR:
+            if (g_char_callback != NULL) {
+                ((GLFWcharfun)g_char_callback)(window, (unsigned int)event->key);
+            }
+            if (g_char_mods_callback != NULL) {
+                ((GLFWcharmodsfun)g_char_mods_callback)(
+                    window, (unsigned int)event->key, event->mods);
+            }
+            break;
+        case FOGRAIN_INPUT_MOUSE_BUTTON:
+            if (g_mouse_button_callback != NULL) {
+                ((GLFWmousebuttonfun)g_mouse_button_callback)(
+                    window, event->key, event->action, event->mods);
+            }
+            break;
+        case FOGRAIN_INPUT_CURSOR_POS:
+            if (g_cursor_pos_callback != NULL) {
+                ((GLFWcursorposfun)g_cursor_pos_callback)(window, event->x,
+                                                          event->y);
+            }
+            break;
+        case FOGRAIN_INPUT_SCROLL:
+            if (g_scroll_callback != NULL) {
+                ((GLFWscrollfun)g_scroll_callback)(window, event->x, event->y);
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Events / time
 // ---------------------------------------------------------------------------
 
 GLFWAPI void glfwPollEvents(void) {
+    // The game installs its callbacks before entering the main loop; the first
+    // poll is therefore the earliest point where dispatch is safe.
+    if (!fograin_input_ready()) {
+        fograin_input_set_ready(1);
+    }
+    fograin_input_drain(dispatch_input_event, NULL);
 }
 
 GLFWAPI void glfwWaitEvents(void) {
@@ -750,6 +833,10 @@ GLFWAPI void glfwSetInputMode(GLFWwindow *window, int mode, int value) {
     switch (mode) {
         case GLFW_CURSOR:
             g_cursor_mode = value;
+            // ART polls the mode to draw the menu cursor; the bridge also
+            // clamps the virtual cursor and queues a position event when the
+            // game releases the pointer.
+            fograin_input_set_cursor_mode(value);
             break;
         case GLFW_STICKY_KEYS:
             g_sticky_keys = value;
@@ -771,8 +858,7 @@ GLFWAPI int glfwRawMouseMotionSupported(void) {
 
 GLFWAPI int glfwGetKey(GLFWwindow *window, int key) {
     (void)window;
-    (void)key;
-    return GLFW_RELEASE;
+    return fograin_input_key_down(key) ? 1 : GLFW_RELEASE;
 }
 
 GLFWAPI const char *glfwGetKeyName(int key, int scancode) {
@@ -788,24 +874,17 @@ GLFWAPI int glfwGetKeyScancode(int key) {
 
 GLFWAPI int glfwGetMouseButton(GLFWwindow *window, int button) {
     (void)window;
-    (void)button;
-    return GLFW_RELEASE;
+    return fograin_input_mouse_down(button) ? 1 : GLFW_RELEASE;
 }
 
 GLFWAPI void glfwGetCursorPos(GLFWwindow *window, double *x, double *y) {
     (void)window;
-    if (x != NULL) {
-        *x = 0.0;
-    }
-    if (y != NULL) {
-        *y = 0.0;
-    }
+    fograin_input_get_cursor(x, y);
 }
 
 GLFWAPI void glfwSetCursorPos(GLFWwindow *window, double x, double y) {
     (void)window;
-    (void)x;
-    (void)y;
+    fograin_input_set_cursor(x, y);
 }
 
 GLFWAPI GLFWcursor *glfwCreateCursor(const void *image, int x_hot, int y_hot) {
@@ -860,13 +939,10 @@ GLFWAPI const char *glfwGetClipboardString(GLFWwindow *window) {
     }
 
 CALLBACK_SETTER(glfwSetWindowPosCallback, g_window_pos_callback)
-CALLBACK_SETTER(glfwSetWindowSizeCallback, g_window_size_callback)
 CALLBACK_SETTER(glfwSetWindowCloseCallback, g_window_close_callback)
 CALLBACK_SETTER(glfwSetWindowRefreshCallback, g_window_refresh_callback)
-CALLBACK_SETTER(glfwSetWindowFocusCallback, g_window_focus_callback)
 CALLBACK_SETTER(glfwSetWindowIconifyCallback, g_window_iconify_callback)
 CALLBACK_SETTER(glfwSetWindowMaximizeCallback, g_window_maximize_callback)
-CALLBACK_SETTER(glfwSetFramebufferSizeCallback, g_framebuffer_size_callback)
 CALLBACK_SETTER(glfwSetWindowContentScaleCallback, g_window_content_scale_callback)
 CALLBACK_SETTER(glfwSetKeyCallback, g_key_callback)
 CALLBACK_SETTER(glfwSetCharCallback, g_char_callback)
@@ -876,6 +952,43 @@ CALLBACK_SETTER(glfwSetCursorPosCallback, g_cursor_pos_callback)
 CALLBACK_SETTER(glfwSetCursorEnterCallback, g_cursor_enter_callback)
 CALLBACK_SETTER(glfwSetScrollCallback, g_scroll_callback)
 CALLBACK_SETTER(glfwSetDropCallback, g_drop_callback)
+
+// Android has no window manager to resize the logical window after creation:
+// the surface is already the final size when the game registers its callbacks.
+// Minecraft seeds its window width/height from the config (854x480) and only
+// updates them from these callbacks, which makes GUI clicks land off-screen if
+// they never fire. Notify once with the real surface size.
+GLFWAPI void *glfwSetWindowSizeCallback(GLFWwindow *window, void *callback) {
+    void *previous = g_window_size_callback;
+    g_window_size_callback = callback;
+    GLFWwindow *target = window != NULL ? window : g_main_window;
+    if (callback != NULL && target != NULL) {
+        fograin_log(ANDROID_LOG_INFO, "window size callback: %dx%d",
+                    target->width, target->height);
+        ((GLFWwindowsizefun)callback)(target, target->width, target->height);
+    }
+    return previous;
+}
+
+GLFWAPI void *glfwSetFramebufferSizeCallback(GLFWwindow *window, void *callback) {
+    void *previous = g_framebuffer_size_callback;
+    g_framebuffer_size_callback = callback;
+    GLFWwindow *target = window != NULL ? window : g_main_window;
+    if (callback != NULL && target != NULL) {
+        ((GLFWframebuffersizefun)callback)(target, target->width, target->height);
+    }
+    return previous;
+}
+
+GLFWAPI void *glfwSetWindowFocusCallback(GLFWwindow *window, void *callback) {
+    void *previous = g_window_focus_callback;
+    g_window_focus_callback = callback;
+    GLFWwindow *target = window != NULL ? window : g_main_window;
+    if (callback != NULL && target != NULL) {
+        ((GLFWwindowfocusfun)callback)(target, 1);
+    }
+    return previous;
+}
 
 GLFWAPI void *glfwSetMonitorCallback(void *callback) {
     void *previous = g_monitor_callback;

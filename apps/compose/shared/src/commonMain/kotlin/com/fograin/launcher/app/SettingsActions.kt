@@ -6,6 +6,7 @@ import com.fograin.launcher.platform.CoreLauncherSettings
 import com.fograin.launcher.platform.CoreLauncherSettingsUpdate
 import com.fograin.launcher.platform.CoreNetworkSettings
 import com.fograin.launcher.platform.decode
+import com.fograin.launcher.platform.registerPlatformLocale
 import com.fograin.launcher.settings.AccentPreference
 import com.fograin.launcher.settings.AppLanguage
 import com.fograin.launcher.settings.DefaultDisplayAccount
@@ -194,6 +195,7 @@ class SettingsActions(private val model: AppModel) {
     }
 
     private fun applyLoaded(settings: CoreLauncherSettings) {
+        model.core.updateCachedLanguage(settings.language)
         model.setState { state ->
             state.copy(
                 theme = ThemeMode.fromWire(settings.theme),
@@ -286,6 +288,7 @@ class SettingsActions(private val model: AppModel) {
                             settingsWindow = it.settingsWindow.copy(error = null),
                         )
                     }
+                    registerPlatformLocale(AppLanguage.fromWire(update.snapshot.language))
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Throwable) {

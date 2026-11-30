@@ -1,41 +1,63 @@
 package com.fograin.launcher
 
 import android.content.BroadcastReceiver
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.Surface
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.fograin.launcher.game.GameInputRouter
 import com.fograin.launcher.game.GameOverlay
 import com.fograin.launcher.game.GameRuntime
+import com.fograin.launcher.game.GameSettings
+import com.fograin.launcher.game.GameStore
+import com.fograin.launcher.game.GameUiState
+import com.fograin.launcher.game.AndroidKeyMap
+import com.fograin.launcher.game.GlfwKeys
 import com.fograin.launcher.game.JvmGameRuntime
+import com.fograin.launcher.game.NativeGameInputSink
 import com.fograin.launcher.game.SplashRenderer
 import com.fograin.launcher.platform.AndroidPlatform
 import com.fograin.launcher.platform.AppRuntime
 import com.fograin.launcher.platform.CoreLaunchPlan
 import com.fograin.launcher.platform.CoreLaunchPlanResponse
 import com.fograin.launcher.platform.CoreSessionResult
+import com.fograin.launcher.resources.Res
+import com.fograin.launcher.resources.game_log_share
+import com.fograin.launcher.resources.game_log_share_failed
 import com.fograin.launcher.runtime.GraphicsBridge
+import com.fograin.launcher.runtime.InputBridge
+import com.fograin.launcher.settings.AppLanguage
 import com.fograin.launcher.settings.ThemeMode
+import com.fograin.launcher.ui.locale.AppLocale
 import com.fograin.launcher.ui.theme.FograinTheme
-import org.jetbrains.compose.resources.ExperimentalResourceApi
-import org.jetbrains.compose.resources.setResourceReaderAndroidContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.jetbrains.compose.resources.ExperimentalResourceApi
+import org.jetbrains.compose.resources.setResourceReaderAndroidContext
+import org.jetbrains.compose.resources.stringResource
 import java.io.File
 
 /**
@@ -46,6 +68,10 @@ import java.io.File
  * downloads, tasks and settings) keeps running. The activity reads the plan
  * file written by `AndroidGameHost`, deletes it, and writes
  * `game-session-result.json` before finishing.
+ *
+ * Since M3 this activity also owns the input surface: touch pointers go through
+ * one router into the native queue, physical keyboards/mice are translated
+ * here, and the overlay exposes touch controls, drawers, chat and the log.
  */
 @OptIn(ExperimentalResourceApi::class)
 class GameActivity : ComponentActivity() {
@@ -54,40 +80,45 @@ class GameActivity : ComponentActivity() {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     private var plan: CoreLaunchPlan? = null
-    private var stage by mutableStateOf(STAGE_PLAN)
-    private var failureKey by mutableStateOf<String?>(null)
-    private var failureDetail by mutableStateOf<String?>(null)
-    private var ready by mutableStateOf(false)
-    private var glInfo: List<String> = emptyList()
+    private lateinit var ui: GameUiState
+    private lateinit var router: GameInputRouter
+    private lateinit var sink: NativeGameInputSink
+
     private var finished = false
     private var startedAtMs = 0L
     private var runtimeStarted = false
     private var pendingSurface: Surface? = null
     private var nativeWindowHandle: Long? = null
+
+    private var lastMouseX = 0f
+    private var lastMouseY = 0f
+    private var lastMouseButton = GlfwKeys.MOUSE_LEFT
+    private var pointerCaptureUnavailable = false
+
     private val isGamePlan: Boolean
         get() = plan?.mainClass?.startsWith("net.minecraft.") == true
+
     private val runtime: GameRuntime = JvmGameRuntime()
+
     private val splash = SplashRenderer(
         onReady = { info ->
             runOnUiThread {
-                glInfo = info.toList()
-                ready = true
-                stage = STAGE_GRAPHICS
+                ui.glInfo = info.toList()
+                ui.markRunning()
             }
         },
         onFailure = { messageKey ->
-            runOnUiThread {
-                failureKey = messageKey
-                failureDetail = null
-            }
+            runOnUiThread { ui.fail(messageKey, null) }
         },
     )
 
     private val stopReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_STOP) {
-                runtime.stop()
                 finishGame()
             }
         }
@@ -106,51 +137,80 @@ class GameActivity : ComponentActivity() {
             ?: (getExternalFilesDir(null) ?: filesDir).absolutePath
         configureWindow()
         startedAtMs = System.currentTimeMillis()
-        plan = readPlan(
+
+        val envelope = readPlan(
             intent.getStringExtra(EXTRA_PLAN_JSON),
             intent.getStringExtra(EXTRA_PLAN_PATH),
         )
+        plan = envelope?.plan
+        val seed = GameSettings.fromCore(envelope?.android)
+        val accent = intent.getStringExtra(EXTRA_ACCENT) ?: "auto"
+        val language = AppLanguage.fromWire(intent.getStringExtra(EXTRA_LANGUAGE))
 
-        setContent {
-            FograinTheme(themeMode = ThemeMode.DARK, accent = "auto") {
-                BackHandler { if (!finished) showExitRequested = true }
-                GameOverlay(
-                    plan = plan,
-                    stage = stage,
-                    failureKey = failureKey,
-                    failureDetail = failureDetail,
-                    ready = ready,
-                    exitRequested = showExitRequested,
-                    onCancelExit = { showExitRequested = false },
-                    onConfirmExit = {
-                        showExitRequested = false
-                        runtime.stop()
-                        finishGame()
-                    },
-                    onSurfaceAvailable = { surface ->
-                        pendingSurface = surface
-                        if (isGamePlan) {
-                            startRuntime()
-                        } else {
-                            splash.start(surface)
-                        }
-                    },
-                    onSurfaceDestroyed = {
-                        pendingSurface = null
-                        if (!isGamePlan) splash.stop()
-                    },
-                    glInfo = glInfo,
-                )
+        ui = GameUiState(
+            store = GameStore(filesDir),
+            scope = scope,
+        )
+        sink = NativeGameInputSink(
+            onChat = ::openChat,
+            onMenu = ::openGameMenu,
+            onToggleGroup = ui::toggleGroup,
+        )
+        router = GameInputRouter(
+            sink = sink,
+            settings = { ui.settings },
+            isCursorCaptured = {
+                InputBridge.cursorMode() == InputBridge.CURSOR_DISABLED
+            },
+            now = { SystemClock.uptimeMillis() },
+            touchSlopPx = ViewConfiguration.get(this).scaledTouchSlop.toFloat(),
+        )
+        ui.attachInputRelease(::releaseGameInput)
+        ui.load(seed, accent)
+
+        window.decorView.setOnCapturedPointerListener { _, event ->
+            if (!ui.gameInputEnabled) {
+                releasePointerCapture()
+                false
+            } else {
+                handleCapturedPointer(event)
+                true
             }
         }
 
-        // A plan that cannot be read is a launcher bug, not a game crash; the
-        // error is reported through the same result file so the host can show
-        // it with a recovery action.
         if (plan == null) {
-            failureKey = "error.launch.plan_missing"
-            failureDetail = intent.getStringExtra(EXTRA_PLAN_PATH)
-        } else if (!isGamePlan) {
+            ui.fail(
+                "error.launch.plan_missing",
+                intent.getStringExtra(EXTRA_PLAN_PATH),
+            )
+        }
+
+        setContent {
+            FograinTheme(themeMode = ThemeMode.DARK, accent = ui.accent) {
+                // The `:game` process has no AppModel, but the overlay must
+                // still use the language chosen in the launcher.
+                AppLocale(language = language) {
+                    val shareTitle = stringResource(Res.string.game_log_share)
+                    val shareFailure = stringResource(Res.string.game_log_share_failed)
+                    BackHandler { handleBack() }
+                    LaunchedEffect(ui.settings.keepScreenOn, ui.settings.maxRefreshRate) {
+                        applyWindowSettings()
+                    }
+                    GameOverlay(
+                        plan = plan,
+                        ui = ui,
+                        router = router,
+                        onSurfaceAvailable = ::onSurfaceAvailable,
+                        onSurfaceDestroyed = ::onSurfaceDestroyed,
+                        onOpenGameMenu = ::openGameMenu,
+                        onShareLog = { shareLog(shareTitle, shareFailure) },
+                        onConfirmExit = { confirmExit() },
+                    )
+                }
+            }
+        }
+
+        if (plan != null && !isGamePlan) {
             // Non-graphic JVM smoke (HelloJvm): no surface is required.
             startRuntime()
         }
@@ -172,8 +232,10 @@ class GameActivity : ComponentActivity() {
         if (game && surface != null) {
             val handle = GraphicsBridge.acquireWindow(surface)
             if (handle == 0L) {
-                failureKey = "error.game.graphics_unavailable"
-                failureDetail = "ANativeWindow_fromSurface returned NULL"
+                ui.fail(
+                    "error.game.graphics_unavailable",
+                    "ANativeWindow_fromSurface returned NULL",
+                )
                 return
             }
             nativeWindowHandle = handle
@@ -184,21 +246,15 @@ class GameActivity : ComponentActivity() {
             plan = current.copy(env = env),
             listener = object : GameRuntime.Listener {
                 override fun onStage(stage: String) {
-                    runOnUiThread { this@GameActivity.stage = stage }
+                    runOnUiThread { ui.stage = stage }
                 }
 
                 override fun onReady() {
-                    runOnUiThread {
-                        ready = true
-                        stage = STAGE_RUNNING
-                    }
+                    runOnUiThread { ui.markRunning() }
                 }
 
                 override fun onFailure(messageKey: String, detail: String?) {
-                    runOnUiThread {
-                        failureKey = messageKey
-                        failureDetail = detail
-                    }
+                    runOnUiThread { ui.fail(messageKey, detail) }
                 }
 
                 override fun onExit(exitCode: Int) {
@@ -206,24 +262,272 @@ class GameActivity : ComponentActivity() {
                         if (exitCode == 0) {
                             finishGame()
                         } else {
-                            failureKey = "error.launch.exit_code"
-                            failureDetail = "exit code $exitCode"
+                            ui.fail("error.launch.exit_code", "exit code $exitCode")
                         }
                     }
                 }
             },
         )
-        if (game) {
-            // JvmGameRuntime.start only spawns the JVM thread; the game window
-            // appears asynchronously. Hide the startup pill now so it does not
-            // sit on top of Minecraft's loading screen.
-            ready = true
-            stage = STAGE_RUNNING
+        // Readiness for a game is the first GLFW poll, not the JVM thread
+        // starting: `GameOverlay` polls `InputBridge.isReady()` and shows the
+        // controls once the game installed its callbacks.
+    }
+
+    private fun onSurfaceAvailable(surface: Surface) {
+        pendingSurface = surface
+        if (isGamePlan) {
+            if (!runtimeStarted) {
+                startRuntime()
+            }
+        } else {
+            splash.start(surface)
         }
     }
 
-    /** Set by [BackHandler]; kept outside composition to avoid local state. */
-    private var showExitRequested by mutableStateOf(false)
+    private fun onSurfaceDestroyed() {
+        pendingSurface = null
+        if (!isGamePlan) {
+            splash.stop()
+        } else if (runtimeStarted) {
+            // M2 surface rebuild is still a known gap: the game's EGL surface
+            // is bound to the first ANativeWindow. Keep the session running
+            // and let the result path report a crash if the driver aborts.
+            android.util.Log.w(
+                "GameActivity",
+                "game surface destroyed while the JVM is running",
+            )
+        }
+    }
+
+    // --- Input --------------------------------------------------------------
+
+    private fun openChat() {
+        if (!ui.ready || !ui.gameInputEnabled) return
+        ui.openChat()
+        // Opening chat is the one key press the overlay performs on the
+        // player's behalf; the text is forwarded character by character.
+        InputBridge.tapKey(GlfwKeys.T)
+    }
+
+    private fun openGameMenu() {
+        if (!ui.ready) return
+        InputBridge.tapKey(GlfwKeys.ESCAPE)
+    }
+
+    private fun handleBack() {
+        when {
+            ui.exitRequested -> ui.cancelExit()
+            ui.resetRequested -> ui.cancelReset()
+            ui.logOpen -> ui.closeLog()
+            ui.chatActive -> {
+                // Leave the game's chat screen, not just our input bar.
+                InputBridge.tapKey(GlfwKeys.ESCAPE)
+                ui.closeChat()
+            }
+
+            ui.drawer != null -> ui.closeDrawer()
+            ui.failureKey != null -> confirmExit()
+            else -> ui.requestExit()
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!::ui.isInitialized) return super.dispatchKeyEvent(event)
+
+        // Escape closes the topmost overlay while the game is not receiving
+        // input; the chat field handles its own Escape in a preview listener.
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            event.keyCode == KeyEvent.KEYCODE_ESCAPE &&
+            !ui.chatActive &&
+            (ui.drawer != null || ui.logOpen || ui.exitRequested || ui.resetRequested)
+        ) {
+            handleBack()
+            return true
+        }
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            return super.dispatchKeyEvent(event)
+        }
+        if (ui.chatActive || !ui.gameInputEnabled) {
+            return super.dispatchKeyEvent(event)
+        }
+        val glfwKey = AndroidKeyMap.toGlfw(event.keyCode) ?: return super.dispatchKeyEvent(event)
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                val mods = AndroidKeyMap.mods(event.metaState)
+                val action = if (event.repeatCount > 0) {
+                    InputBridge.ACTION_REPEAT
+                } else {
+                    InputBridge.ACTION_PRESS
+                }
+                InputBridge.sendKey(glfwKey, 0, action, mods)
+                val unicode = event.getUnicodeChar(event.metaState)
+                val shortcut = event.isCtrlPressed && !event.isAltPressed
+                if (unicode >= 32 && !shortcut &&
+                    !AndroidKeyMap.isModifier(event.keyCode) &&
+                    event.repeatCount == 0
+                ) {
+                    InputBridge.sendChar(unicode, mods)
+                }
+                return true
+            }
+
+            KeyEvent.ACTION_UP -> {
+                InputBridge.sendKey(
+                    glfwKey,
+                    0,
+                    InputBridge.ACTION_RELEASE,
+                    AndroidKeyMap.mods(event.metaState),
+                )
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (!::ui.isInitialized || !ui.gameInputEnabled) {
+            return super.dispatchGenericMotionEvent(event)
+        }
+        if (!event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            return super.dispatchGenericMotionEvent(event)
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_MOVE -> {
+                if (ui.ready) ensurePointerCapture()
+                if (InputBridge.cursorMode() == InputBridge.CURSOR_NORMAL) {
+                    InputBridge.setCursorPos(event.x, event.y)
+                }
+                lastMouseX = event.x
+                lastMouseY = event.y
+                return true
+            }
+
+            MotionEvent.ACTION_SCROLL -> {
+                val vertical = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                val horizontal = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+                if (vertical != 0f || horizontal != 0f) {
+                    InputBridge.sendScroll(horizontal, vertical)
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                // Fallback for devices where pointer capture is unavailable:
+                // the absolute pointer delta still drives the view.
+                val dx = event.x - lastMouseX
+                val dy = event.y - lastMouseY
+                lastMouseX = event.x
+                lastMouseY = event.y
+                if (InputBridge.cursorMode() == InputBridge.CURSOR_DISABLED) {
+                    val sensitivity = ui.settings.mouseSensitivity
+                    InputBridge.addLookDelta(dx * sensitivity, dy * sensitivity)
+                } else {
+                    InputBridge.setCursorPos(event.x, event.y)
+                }
+                return true
+            }
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (!::ui.isInitialized || !ui.gameInputEnabled ||
+            !event.isFromSource(InputDevice.SOURCE_MOUSE)
+        ) {
+            return super.dispatchTouchEvent(event)
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                lastMouseButton = mouseButton(event.actionButton)
+                if (InputBridge.cursorMode() == InputBridge.CURSOR_NORMAL) {
+                    InputBridge.setCursorPos(event.x, event.y)
+                }
+                lastMouseX = event.x
+                lastMouseY = event.y
+                InputBridge.sendMouseButton(lastMouseButton, InputBridge.ACTION_PRESS, 0)
+                return true
+            }
+
+            MotionEvent.ACTION_UP -> {
+                InputBridge.sendMouseButton(lastMouseButton, InputBridge.ACTION_RELEASE, 0)
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                InputBridge.releaseAll()
+                return true
+            }
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    private fun handleCapturedPointer(event: MotionEvent) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_HOVER_MOVE -> {
+                val dx = event.getAxisValue(MotionEvent.AXIS_RELATIVE_X)
+                val dy = event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y)
+                if (dx == 0f && dy == 0f) return
+                if (InputBridge.cursorMode() == InputBridge.CURSOR_DISABLED) {
+                    val sensitivity = ui.settings.mouseSensitivity
+                    InputBridge.addLookDelta(dx * sensitivity, dy * sensitivity)
+                } else {
+                    val speed = ui.settings.cursorSpeed
+                    InputBridge.setCursorPos(
+                        InputBridge.cursorX() + dx * speed,
+                        InputBridge.cursorY() + dy * speed,
+                    )
+                }
+            }
+
+            MotionEvent.ACTION_DOWN -> {
+                lastMouseButton = mouseButton(event.actionButton)
+                InputBridge.sendMouseButton(lastMouseButton, InputBridge.ACTION_PRESS, 0)
+            }
+
+            MotionEvent.ACTION_UP -> {
+                InputBridge.sendMouseButton(lastMouseButton, InputBridge.ACTION_RELEASE, 0)
+            }
+
+            MotionEvent.ACTION_SCROLL -> {
+                val vertical = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                val horizontal = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+                if (vertical != 0f || horizontal != 0f) {
+                    InputBridge.sendScroll(horizontal, vertical)
+                }
+            }
+        }
+    }
+
+    private fun mouseButton(actionButton: Int): Int = when (actionButton) {
+        MotionEvent.BUTTON_SECONDARY -> GlfwKeys.MOUSE_RIGHT
+        MotionEvent.BUTTON_TERTIARY -> GlfwKeys.MOUSE_MIDDLE
+        else -> GlfwKeys.MOUSE_LEFT
+    }
+
+    private fun ensurePointerCapture() {
+        if (pointerCaptureUnavailable) return
+        val view = window.decorView
+        if (view.hasPointerCapture()) return
+        runCatching { view.requestPointerCapture() }
+            .onFailure {
+                pointerCaptureUnavailable = true
+                android.util.Log.w("GameActivity", "pointer capture unavailable", it)
+            }
+    }
+
+    private fun releasePointerCapture() {
+        runCatching {
+            val view = window.decorView
+            if (view.hasPointerCapture()) view.releasePointerCapture()
+        }
+    }
+
+    private fun releaseGameInput() {
+        if (::router.isInitialized) router.releaseAll()
+        releasePointerCapture()
+    }
+
+    // --- Lifecycle ----------------------------------------------------------
 
     override fun onStart() {
         super.onStart()
@@ -235,14 +539,19 @@ class GameActivity : ComponentActivity() {
         )
     }
 
-    override fun onDestroy() {
-        splash.stop()
-        nativeWindowHandle?.let { GraphicsBridge.releaseWindow(it) }
-        nativeWindowHandle = null
-        super.onDestroy()
+    override fun onResume() {
+        super.onResume()
+        hideSystemBars()
+    }
+
+    override fun onPause() {
+        releaseGameInput()
+        super.onPause()
     }
 
     override fun onStop() {
+        releaseGameInput()
+        ui.flushSettings()
         try {
             unregisterReceiver(stopReceiver)
         } catch (error: IllegalArgumentException) {
@@ -251,13 +560,31 @@ class GameActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            hideSystemBars()
+        } else {
+            releaseGameInput()
+        }
+    }
+
+    override fun onDestroy() {
+        splash.stop()
+        nativeWindowHandle?.let { GraphicsBridge.releaseWindow(it) }
+        nativeWindowHandle = null
+        releasePointerCapture()
+        // `JvmGameRuntime.stop` waits for the result to be delivered before it
+        // kills `:game`; calling it here (not before `finish()`) keeps the
+        // play-time report intact.
+        if (runtimeStarted) runtime.stop()
+        scope.cancel()
+        super.onDestroy()
+    }
+
     private fun configureWindow() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
+        hideSystemBars()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
@@ -268,7 +595,35 @@ class GameActivity : ComponentActivity() {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
 
-    private fun readPlan(rawJson: String?, path: String?): CoreLaunchPlan? {
+    private fun hideSystemBars() {
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    private fun applyWindowSettings() {
+        if (ui.settings.keepScreenOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        val target = if (ui.settings.maxRefreshRate) maxRefreshRate() else 0f
+        if (window.attributes.preferredRefreshRate != target) {
+            window.attributes = window.attributes.apply {
+                preferredRefreshRate = target
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun maxRefreshRate(): Float =
+        windowManager.defaultDisplay.supportedModes.maxOfOrNull { it.refreshRate } ?: 0f
+
+    // --- Session result -----------------------------------------------------
+
+    private fun readPlan(rawJson: String?, path: String?): CoreLaunchPlanResponse? {
         // Prefer the intent extra; the file fallback is kept for older plans
         // and for `adb`-driven debugging.
         val raw = rawJson ?: path?.let(::File)?.takeIf(File::isFile)?.readText()
@@ -278,8 +633,11 @@ class GameActivity : ComponentActivity() {
         }
         return try {
             val response = json.decodeFromString<CoreLaunchPlanResponse>(raw)
-            android.util.Log.i("GameActivity", "plan read: main=${response.plan.mainClass} jvm=${response.plan.jvmLibrary}")
-            response.plan
+            android.util.Log.i(
+                "GameActivity",
+                "plan read: main=${response.plan.mainClass} jvm=${response.plan.jvmLibrary}",
+            )
+            response
         } catch (error: Throwable) {
             android.util.Log.e("GameActivity", "plan decode failed", error)
             null
@@ -289,15 +647,54 @@ class GameActivity : ComponentActivity() {
         }
     }
 
+    private fun shareLog(chooserTitle: String, failureText: String) {
+        val path = plan?.logFile ?: return
+        val file = File(path)
+        if (!file.isFile) {
+            ui.showNotice(failureText)
+            return
+        }
+        runCatching {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                // The chooser previews the stream before a target is picked;
+                // without the clip data it has no read grant and logs a
+                // provider permission denial.
+                clipData = ClipData.newRawUri("fograin-log", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(
+                Intent.createChooser(intent, chooserTitle).apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                },
+            )
+        }.onFailure {
+            ui.showNotice(failureText)
+        }
+    }
+
+    private fun confirmExit() {
+        if (finished) return
+        ui.flushSettings()
+        // The process is stopped from `onDestroy`: finishing the activity first
+        // lets the Activity Result (which carries the result-file path) reach
+        // the launcher before the JVM process disappears.
+        finishGame()
+    }
+
     private fun finishGame() {
         if (finished) return
         finished = true
+        ui.cancelExit()
         splash.stop()
         nativeWindowHandle?.let { GraphicsBridge.releaseWindow(it) }
         nativeWindowHandle = null
         val instanceId = intent.getStringExtra(EXTRA_INSTANCE_ID)
             ?: plan?.instanceId
             ?: ""
+        val failureKey = ui.failureKey
         val result = CoreSessionResult(
             instanceId = instanceId,
             exitCode = if (failureKey == null) 0 else -1,
@@ -305,10 +702,16 @@ class GameActivity : ComponentActivity() {
             logPath = plan?.logFile,
             renderer = plan?.renderer,
             messageKey = failureKey,
-            detail = failureDetail,
+            detail = ui.failureDetail,
+        )
+        android.util.Log.i(
+            "GameActivity",
+            "finishGame: instance=$instanceId code=${result.exitCode} " +
+                "key=$failureKey play=${result.playSeconds}",
         )
         val file = File(filesDir, RESULT_FILE)
-        file.writeText(json.encodeToString(result))
+        runCatching { file.writeText(json.encodeToString(result)) }
+            .onFailure { android.util.Log.e("GameActivity", "cannot write session result", it) }
         setResult(
             RESULT_OK,
             Intent().putExtra(EXTRA_RESULT_PATH, file.absolutePath),
@@ -321,12 +724,10 @@ class GameActivity : ComponentActivity() {
         const val EXTRA_PLAN_JSON = "com.fograin.launcher.extra.PLAN_JSON"
         const val EXTRA_INSTANCE_ID = "com.fograin.launcher.extra.INSTANCE_ID"
         const val EXTRA_RESULT_PATH = "com.fograin.launcher.extra.RESULT_PATH"
+        const val EXTRA_ACCENT = "com.fograin.launcher.extra.ACCENT"
+        const val EXTRA_LANGUAGE = "com.fograin.launcher.extra.LANGUAGE"
         const val ACTION_STOP = "com.fograin.launcher.action.STOP_GAME"
         private const val PLAN_FILE = "game-plan.json"
         private const val RESULT_FILE = "game-session-result.json"
-
-        internal const val STAGE_PLAN = "game.stage.plan"
-        internal const val STAGE_GRAPHICS = "game.stage.graphics"
-        internal const val STAGE_RUNNING = "game.stage.running"
     }
 }

@@ -7,13 +7,20 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import com.fograin.launcher.game.AndroidGameHost
 import com.fograin.launcher.generated.FograinTokens
 import com.fograin.launcher.platform.AndroidPlatform
 import com.fograin.launcher.platform.AppRuntime
+import com.fograin.launcher.platform.applyAppLanguage
 import com.fograin.launcher.platform.createCoreClient
+import com.fograin.launcher.platform.registerPlatformLocale
+import com.fograin.launcher.settings.AppLanguage
 import com.fograin.launcher.settings.ThemeMode
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
@@ -66,6 +73,11 @@ class MainActivity : ComponentActivity() {
         AppRuntime.dataRoot = AndroidPlatform.installedDataRootOverride()
             ?: (getExternalFilesDir(null) ?: filesDir).absolutePath
         val core = createCoreClient()
+        // From Android 13 the platform owns the per-app locale. Registering it
+        // before the first composition keeps display rotations from rewriting
+        // the Activity resources to the system language; the Compose resource
+        // cache would otherwise keep English labels resolved in the background.
+        registerPlatformLocale(AppLanguage.fromWire(core.settings.language))
         gameHost = AndroidGameHost(applicationContext, core).apply {
             attachLauncher(gameLauncher)
         }
@@ -87,8 +99,65 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         setContent {
-            App(core = core, checkForUpdates = true, gameHost = gameHost)
+            App(
+                core = core,
+                checkForUpdates = true,
+                gameHost = gameHost,
+                resourceGeneration = resourceGeneration,
+            )
         }
+    }
+
+    private var applyingLanguage = false
+    private var resourceGeneration by mutableStateOf(0)
+
+    /**
+     * The system may replace the app locale with its own when the display
+     * rotates back from the game's landscape activity. Re-apply the language
+     * the launcher is currently running in so `AppLocale`'s resource switch is
+     * not partially undone (which reads as mixed Chinese/English labels).
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        syncAppLanguage()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // The display rotates back from the game's landscape activity without
+        // necessarily delivering `onConfigurationChanged` to this activity;
+        // the Activity resources can still be on the system language while the
+        // process locale is the user's choice. Detect that on every resume.
+        syncAppLanguage()
+        // A session that finished while the launcher was backgrounded may have
+        // lost its Activity Result; the result file is still on disk.
+        if (::gameHost.isInitialized) {
+            gameHost.recoverPendingResult()
+        }
+    }
+
+    /**
+     * Re-applies the app language when the Activity resources disagree with
+     * the process locale, then bumps [resourceGeneration] so the whole Compose
+     * tree re-reads its strings. Both steps are needed: `stringResource` does
+     * not observe the platform locale, and the system rewrites the Activity
+     * resources on display rotation.
+     */
+    private fun syncAppLanguage() {
+        if (applyingLanguage) return
+        val appLocale = Locale.getDefault()
+        val locales = resources.configuration.locales
+        val activityLocale = if (locales.isEmpty) appLocale else locales.get(0)
+        if (appLocale.toLanguageTag().equals(activityLocale.toLanguageTag(), ignoreCase = true)) {
+            return
+        }
+        applyingLanguage = true
+        try {
+            applyAppLanguage(AppLanguage.fromSystemTag(appLocale.toLanguageTag()))
+        } finally {
+            applyingLanguage = false
+        }
+        resourceGeneration++
     }
 
     override fun onDestroy() {

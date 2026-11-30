@@ -20,8 +20,11 @@ add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 add_library(fograin_runtime SHARED
     graphics/egl_bridge.c
     graphics/graphics_bridge.c
+    input/input.c
+    input/input_bridge.c
     jvm/jvm_launcher.c
     log/log.c
+    metrics/metrics.c
     runtime.c
 )
 
@@ -49,16 +52,21 @@ target_link_options(fograin_runtime PRIVATE
 # LWJGL Android GLFW backend.
 #
 # LWJGL's Java `GLFW` class resolves these exported C symbols. The window is
-# still a logical window backed by an EGL pbuffer; attaching the game's
-# `ANativeWindow` is the next M2 step. Upstream has no Android GLFW backend,
-# so this small shim covers the entry points 1.20.1 and the launcher use.
+# a logical window backed by the `ANativeWindow` handed over by `GameActivity`.
+# Input callbacks are drained from the runtime's queue on the game thread.
+# Upstream has no Android GLFW backend, so this small shim covers the entry
+# points 1.20.1 and the launcher use.
 # ---------------------------------------------------------------------------
 add_library(glfw SHARED
     lwjgl/glfw.c
     log/log.c
 )
 target_include_directories(glfw PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(glfw EGL GLESv2 dl log android)
+# The input queue lives in `fograin_runtime` (loaded by ART). `libglfw` is
+# loaded by the game JVM from the same APK lib directory, so the DT_NEEDED
+# entry resolves in the app's linker namespace. Keeping one owner avoids two
+# queues with divergent key state.
+target_link_libraries(glfw fograin_runtime EGL GLESv2 dl log android)
 set_target_properties(glfw PROPERTIES
     OUTPUT_NAME glfw
     C_VISIBILITY_PRESET default

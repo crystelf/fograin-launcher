@@ -17,3 +17,11 @@ expect fun currentSystemLanguageTag(): String
  * subtree so every string is read again with the new locale.
  */
 expect fun applyAppLanguage(language: AppLanguage)
+
+/**
+ * Asks the platform to own the app locale (Android 13+ per-app languages).
+ * Called after the choice is persisted, never from composition, so the
+ * resulting configuration change cannot race a pending settings write.
+ * No-op on platforms without a per-app locale API.
+ */
+expect fun registerPlatformLocale(language: AppLanguage)

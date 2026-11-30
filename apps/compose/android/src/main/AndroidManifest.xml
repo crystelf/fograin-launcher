@@ -15,11 +15,17 @@
         android:largeHeap="true"
         android:allowNativeHeapPointerTagging="false"
         android:isGame="true"
+        android:localeConfig="@xml/locales_config"
         android:theme="@style/Theme.Fograin">
+        <!-- Rotation after the game must not recreate the shell: the shared
+             UI is adaptive at 840 dp and keeps its navigation/scroll state,
+             while a recreation here re-resolves Compose resources in the
+             system language before the user's language is re-applied. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:theme="@style/Theme.Fograin"
+            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|keyboard|navigation|uiMode"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -35,6 +35,15 @@ interface CoreClient {
     /** Persists `appearance.theme` and returns the refreshed snapshot. */
     suspend fun setTheme(theme: ThemeMode): CoreSettings
 
+    /**
+     * Updates the cached bootstrap snapshot after `settings.set`.
+     *
+     * The singleton client survives Activity relaunches (including the one
+     * caused by a per-app locale change); without this the new Activity would
+     * initialize from the old language and fight the platform locale.
+     */
+    fun updateCachedLanguage(language: String) = Unit
+
     /** Drains pending progress/game events. Never blocks for long. */
     fun nextEvents(): List<JsonObject>
 }

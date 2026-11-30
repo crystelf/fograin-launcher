@@ -2,6 +2,9 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.jetbrains.compose)
     alias(libs.plugins.kotlin.compose)
+    // The `:game` process persists its own settings/layout JSON and has no
+    // access to `:shared`'s serializers module.
+    alias(libs.plugins.kotlin.serialization)
 }
 
 val fograinVersion = providers.gradleProperty("fograin.version").get()
@@ -77,6 +80,15 @@ android {
         compose = true
     }
 
+    testOptions {
+        unitTests {
+            // The layout/input tests never touch Android runtime code, but a
+            // diagnostic `Log.w` in the settings store should not throw if a
+            // corrupt-file test exercises it.
+            isReturnDefaultValues = true
+        }
+    }
+
     compileOptions {
         // `:shared` is compiled for toolchain 21; Kotlin inline functions
         // cannot be inlined into older bytecode, so both modules must agree.
@@ -109,6 +121,11 @@ dependencies {
     implementation(libs.compose.material.icons.extended)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+
+    // Pure-JVM tests for the layout math, key maps and pointer state machine.
+    // They intentionally avoid Android runtime classes.
+    testImplementation(kotlin("test-junit"))
+    testImplementation(libs.junit)
 
     // Instrumented JVM smoke test; skipped unless an Android runtime pack is
     // installed on the device (see the test's `assumeTrue`).

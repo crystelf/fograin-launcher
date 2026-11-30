@@ -877,6 +877,13 @@ data class CoreLaunchPlan(
 data class CoreLaunchPlanResponse(
     val plan: CoreLaunchPlan = CoreLaunchPlan(),
     val warnings: List<String> = emptyList(),
+    /**
+     * Launcher `[android]` defaults, attached by `AndroidGameHost` when it
+     * writes the plan. The Rust core does not send this field; it is kept on
+     * the envelope so the `:game` process can seed its local settings store
+     * without a second `CoreClient`.
+     */
+    val android: CoreAndroidSettings? = null,
 )
 
 /**
