@@ -62,6 +62,10 @@ data class GameStartRequest(
     val accountId: String? = null,
     /** Renderer id from `[android] renderer`; `null` uses the config. */
     val renderer: String? = null,
+    /** Display name for the launch screen; empty falls back to a generic title. */
+    val instanceName: String = "",
+    /** `1.21.1 · Fabric 0.16.9`, shown under the name while the JVM boots. */
+    val versionLine: String = "",
 )
 
 /**
@@ -96,6 +100,8 @@ sealed interface GameSessionState {
         val code: Int?,
         val playSeconds: Long,
         val logPath: String? = null,
+        /** The launch was canceled before the game became playable. */
+        val canceled: Boolean = false,
     ) : GameSessionState
 
     data class Failed(

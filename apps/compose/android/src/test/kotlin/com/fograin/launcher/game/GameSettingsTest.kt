@@ -11,28 +11,20 @@ class GameSettingsTest {
     fun defaultsAreValid() {
         val settings = GameSettings().normalized()
         assertEquals(GameSettings.SCHEMA, settings.schema)
-        assertEquals(GameSettings.GESTURE_BUILD, settings.gestureMode)
-        assertEquals(GameSettings.LONG_PRESS_ATTACK, settings.longPressAction)
         assertTrue(settings.showTouchControls)
-        assertTrue(settings.keepScreenOn)
+        assertEquals(1f, settings.lookSensitivity)
         assertTrue(settings.ballX in 0f..1f)
     }
 
     @Test
     fun invalidValuesAreClampedOrReset() {
         val settings = GameSettings(
-            gestureMode = "dance",
-            longPressAction = "jump",
-            mouseSensitivity = 12f,
-            cursorSpeed = -3f,
+            lookSensitivity = 12f,
             ballX = 4f,
             ballY = Float.NaN,
         ).normalized()
 
-        assertEquals(GameSettings.GESTURE_BUILD, settings.gestureMode)
-        assertEquals(GameSettings.LONG_PRESS_ATTACK, settings.longPressAction)
-        assertEquals(GameSettings.MAX_SENSITIVITY, settings.mouseSensitivity)
-        assertEquals(GameSettings.MIN_SENSITIVITY, settings.cursorSpeed)
+        assertEquals(GameSettings.MAX_SENSITIVITY, settings.lookSensitivity)
         assertEquals(1f, settings.ballX)
         assertEquals(0.30f, settings.ballY)
     }
@@ -41,7 +33,6 @@ class GameSettingsTest {
     fun launcherAndroidConfigSeedsTheStore() {
         val core = CoreAndroidSettings(
             showFps = true,
-            showMemory = true,
             gestureMode = "fight",
             longPressAction = "use",
             mouseSpeed = 2f,
@@ -49,11 +40,7 @@ class GameSettingsTest {
         )
         val settings = GameSettings.fromCore(core)
         assertTrue(settings.showFps)
-        assertTrue(settings.showMemory)
-        assertEquals(GameSettings.GESTURE_FIGHT, settings.gestureMode)
-        assertEquals(GameSettings.LONG_PRESS_USE, settings.longPressAction)
-        assertEquals(2f, settings.mouseSensitivity)
-        assertEquals(0.5f, settings.cursorSpeed)
+        assertEquals(2f, settings.lookSensitivity)
     }
 
     @Test

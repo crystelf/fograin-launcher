@@ -900,6 +900,8 @@ data class CoreSessionResult(
     val renderer: String? = null,
     val messageKey: String? = null,
     val detail: String? = null,
+    /** The player left the launch screen before the game was ready. */
+    val canceled: Boolean = false,
 )
 
 /** One downloadable Android runtime pack (`runtime.pack.list`). */

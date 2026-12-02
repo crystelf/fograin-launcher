@@ -3,25 +3,34 @@ package com.fograin.launcher.game
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.geometry.Offset
 import kotlin.math.abs
-import kotlin.math.sqrt
 
 /**
  * Pointer state machine for the in-game touch layer.
  *
- * One router owns every finger on screen. Controls are hit-tested explicitly
- * here instead of each button using its own gesture detector, so multi-touch
- * (stick + jump + look) and two-finger scrolling have a single owner per
- * pointer and cannot fight each other.
+ * One router owns every finger on screen. Controls are hit-tested here instead
+ * of each cap using its own gesture detector, so multi-touch (stick + jump +
+ * camera) has exactly one owner per pointer.
  *
- * The class is deliberately free of Android/Compose UI dependencies apart from
- * `Offset` and observable maps, which makes the gesture rules unit-testable.
- * All methods must be called on the UI thread.
+ * Behavior follows the game's cursor mode, not a user-visible mode:
+ *
+ * | Gesture | Pointer captured (playing) | Cursor released (menu) |
+ * | --- | --- | --- |
+ * | drag | turn the camera | move the cursor to the finger |
+ * | tap | — | left click at the cursor |
+ * | two-finger drag | scroll | scroll |
+ *
+ * Attack/use caps hold their mouse button; dragging past the touch slop turns
+ * the camera while the button stays down. The movement stick, jump and sneak
+ * caps only act while their finger is inside the cap.
+ *
+ * The class is free of Android/Compose UI dependencies apart from `Offset` and
+ * observable maps, which makes the gesture rules unit-testable. All methods
+ * must be called on the UI thread.
  */
 class GameInputRouter(
     private val sink: GameInputSink,
     private val settings: () -> GameSettings,
     private val isCursorCaptured: () -> Boolean,
-    private val now: () -> Long,
     private val touchSlopPx: Float,
 ) {
     /** Button/control pressed state, read by the visuals. */
@@ -30,11 +39,16 @@ class GameInputRouter(
     /** Joystick knob offset per control, read by the visuals. */
     val knobs = mutableStateMapOf<String, Offset>()
 
-    /** Set by the overlay from `BoxWithConstraints`; used for left-half blocking. */
+    /** Caps that stay pressed after a tap (sneak). */
+    val toggled = mutableStateMapOf<String, Boolean>()
+
+    /** Set by the overlay from `BoxWithConstraints`. */
     var viewportWidth: Float = 0f
+    var viewportHeight: Float = 0f
 
     private var controls: List<ResolvedControl> = emptyList()
     private val pointers = LinkedHashMap<Long, PointerState>()
+    private val toggleHeld = HashMap<String, HeldActions>()
 
     private var scrollLastY = 0f
     private var scrollAccum = 0f
@@ -43,28 +57,29 @@ class GameInputRouter(
         controls = value
     }
 
+    // --- Pointer entry points ----------------------------------------------
+
     fun onDown(id: Long, position: Offset) {
         if (pointers.containsKey(id)) return
-        val timestamp = now()
         val hit = ControlLayoutResolver.hitTest(controls, position)
         if (hit != null) {
+            val control = hit.control
             val state = PointerState(
                 id = id,
                 owner = Owner.CONTROL,
                 start = position,
                 last = position,
-                downAt = timestamp,
+                captured = isCursorCaptured(),
                 control = hit,
+                toggleBefore = toggled[control.id] == true,
             )
             pointers[id] = state
             pressed[hit.id] = true
-            if (hit.control is ControlDirection) {
-                knobs[hit.id] = Offset.Zero
-            } else {
-                executeActions(hit.control.events.press, pressed = true, pointer = state)
-            }
-            if (hit.control.events.longPress.isNotEmpty()) {
-                state.longPressDeadline = timestamp + GameSettings.LONG_PRESS_MS
+            when (control) {
+                is ControlDirection -> knobs[hit.id] = Offset.Zero
+                is ControlButton -> if (!control.toggle) {
+                    executeActions(control.events.press, down = true, state.held)
+                }
             }
             return
         }
@@ -73,45 +88,27 @@ class GameInputRouter(
             it.owner == Owner.LOOK || it.owner == Owner.SCROLL
         }
         if (freePointers.isEmpty()) {
+            val captured = isCursorCaptured()
             val state = PointerState(
                 id = id,
                 owner = Owner.LOOK,
                 start = position,
                 last = position,
-                downAt = timestamp,
-                tapEligible = true,
-                blockLook = settings().blockLeftHalf && position.x < viewportWidth / 2f,
+                captured = captured,
+                tapEligible = !captured,
             )
-            if (isCursorCaptured()) {
-                state.longPressDeadline = timestamp + GameSettings.LONG_PRESS_MS
-            } else {
-                // Menu mode: the touch position is the cursor position.
+            pointers[id] = state
+            if (!captured) {
+                // Menu: the finger is the cursor. No relative dragging and no
+                // accumulated offset, so the pointer lands exactly under it.
                 sink.cursor(position.x, position.y)
             }
-            pointers[id] = state
             return
         }
 
         // A second free finger turns the gesture into scrolling. Controls are
-        // deliberately untouched: stick + jump + a scroll gesture can coexist.
-        freePointers.forEach { existing ->
-            cancelLongPress(existing)
-            releaseLongPress(existing)
-            existing.owner = Owner.SCROLL
-            existing.tapEligible = false
-            releaseTracked(existing)
-        }
-        val state = PointerState(
-            id = id,
-            owner = Owner.SCROLL,
-            start = position,
-            last = position,
-            downAt = timestamp,
-            tapEligible = false,
-        )
-        pointers[id] = state
-        scrollLastY = scrollCentroidY()
-        scrollAccum = 0f
+        // deliberately untouched: stick + attack + a scroll gesture coexist.
+        beginScroll(id, position, freePointers)
     }
 
     fun onMove(id: Long, position: Offset) {
@@ -119,7 +116,7 @@ class GameInputRouter(
         val previous = state.last
         state.last = position
         when (state.owner) {
-            Owner.CONTROL -> handleControlMove(state, position)
+            Owner.CONTROL -> handleControlMove(state, position, previous)
             Owner.LOOK -> handleLookMove(state, position, previous)
             Owner.SCROLL -> handleScrollMove()
         }
@@ -130,29 +127,24 @@ class GameInputRouter(
         state.last = position
         when (state.owner) {
             Owner.CONTROL -> {
-                releaseControl(state)
-                // A direction stick holds WASD indirectly: release whatever
-                // this pointer pressed before the state is dropped.
-                releaseTracked(state)
+                releaseControl(state, commit = true)
+                releaseHeld(state.held)
             }
 
             Owner.LOOK -> {
-                if (state.longPressFired) {
-                    releaseLongPress(state)
-                } else if (state.tapEligible && !state.moved) {
-                    tap(state, position)
+                if (state.tapEligible &&
+                    !state.moved &&
+                    !state.captured &&
+                    !isCursorCaptured()
+                ) {
+                    // Menus: a tap clicks where the finger (and cursor) is.
+                    sink.mouse(GlfwKeys.MOUSE_LEFT, true)
+                    sink.mouse(GlfwKeys.MOUSE_LEFT, false)
                 }
-                cancelLongPress(state)
-                releaseTracked(state)
+                releaseHeld(state.held)
             }
 
-            Owner.SCROLL -> {
-                if (pointers.values.none { it.owner == Owner.SCROLL }) {
-                    scrollAccum = 0f
-                } else {
-                    scrollLastY = scrollCentroidY()
-                }
-            }
+            Owner.SCROLL -> releaseScroll()
         }
         pressed.remove(state.control?.id)
         state.control?.let { knobs.remove(it.id) }
@@ -161,47 +153,12 @@ class GameInputRouter(
     fun onCancel(id: Long) {
         val state = pointers.remove(id) ?: return
         if (state.owner == Owner.CONTROL) {
-            releaseControl(state)
-        } else {
-            cancelLongPress(state)
-            releaseLongPress(state)
+            releaseControl(state, commit = false)
         }
-        releaseTracked(state)
+        releaseHeld(state.held)
         pressed.remove(state.control?.id)
         state.control?.let { knobs.remove(it.id) }
-        if (pointers.values.none { it.owner == Owner.SCROLL }) {
-            scrollAccum = 0f
-        }
-    }
-
-    /**
-     * Fires time-based gestures. Call every frame (about 16 ms) from a
-     * `LaunchedEffect`; doing it here instead of with per-pointer timers keeps
-     * cancellation race-free when a second finger lands.
-     */
-    fun tick() {
-        val timestamp = now()
-        pointers.values.forEach { state ->
-            val deadline = state.longPressDeadline ?: return@forEach
-            if (timestamp < deadline || state.moved) return@forEach
-            state.longPressDeadline = null
-            if (state.owner == Owner.LOOK && isCursorCaptured()) {
-                val button = if (settings().longPressAction == GameSettings.LONG_PRESS_USE) {
-                    GlfwKeys.MOUSE_RIGHT
-                } else {
-                    GlfwKeys.MOUSE_LEFT
-                }
-                if (state.longPressButton == null) {
-                    state.longPressButton = button
-                    state.longPressFired = true
-                    sink.mouse(button, true)
-                }
-            } else if (state.owner == Owner.CONTROL) {
-                val control = state.control ?: return@forEach
-                executeActions(control.control.events.longPress, pressed = true, pointer = state)
-                state.longPressFired = true
-            }
-        }
+        if (state.owner == Owner.SCROLL) releaseScroll()
     }
 
     /**
@@ -209,88 +166,101 @@ class GameInputRouter(
      * Called when a drawer opens, the activity pauses or focus is lost.
      */
     fun releaseAll() {
-        pointers.values.forEach { state ->
-            if (state.owner == Owner.CONTROL) {
-                executeActions(state.control?.control?.events?.release.orEmpty(), false, state)
-            }
-            cancelLongPress(state)
-            releaseLongPress(state)
-            releaseTracked(state)
+        pointers.values.toList().forEach { state ->
+            releaseHeld(state.held)
         }
         pointers.clear()
         pressed.clear()
         knobs.clear()
+        toggleHeld.keys.toList().forEach { id ->
+            val held = toggleHeld.remove(id) ?: return@forEach
+            (control(id) as? ControlButton)?.let { control ->
+                executeActions(control.events.release, down = false, held)
+            }
+            releaseHeld(held)
+        }
+        toggled.clear()
         scrollAccum = 0f
         sink.releaseAll()
+        centerCursor()
     }
 
-    // --- Look / tap ---------------------------------------------------------
+    /** Places the virtual cursor in the middle of the surface. */
+    fun centerCursor() {
+        if (viewportWidth <= 0f || viewportHeight <= 0f) return
+        if (isCursorCaptured()) return
+        sink.cursor(viewportWidth / 2f, viewportHeight / 2f)
+    }
+
+    private fun control(id: String): Control? =
+        controls.firstOrNull { it.id == id }?.control
+
+    // --- Look / cursor -----------------------------------------------------
 
     private fun handleLookMove(state: PointerState, position: Offset, previous: Offset) {
+        if (!state.captured) {
+            // Menu: absolute. The cursor is wherever the finger is, so slow
+            // drags never lose sub-pixel movement and the pointer never trails
+            // behind the touch.
+            sink.cursor(position.x, position.y)
+            if (!state.moved && (position - state.start).getDistance() > touchSlopPx) {
+                state.moved = true
+            }
+            return
+        }
         val distance = (position - state.start).getDistance()
         val wasMoved = state.moved
         if (!wasMoved && distance > touchSlopPx) {
             state.moved = true
-            cancelLongPress(state)
         }
-        if (!state.moved) {
-            if (!isCursorCaptured() && !state.blockLook) {
-                sink.cursor(position.x, position.y)
-            }
-            return
-        }
-        if (state.blockLook) return
-        if (!isCursorCaptured()) {
-            sink.cursor(position.x, position.y)
-            return
-        }
+        if (!state.moved) return
         // First movement after the slop sends the whole accumulated delta so
         // the view does not lose the initial few pixels.
         val delta = if (!wasMoved) position - state.start else position - previous
-        val distanceNow = delta.getDistance()
-        val factor = ControlLayoutResolver.lookFactor(
-            distancePx = distanceNow,
-            sensitivity = settings().mouseSensitivity,
-            accelerate = settings().swipeAcceleration,
-        )
-        sink.look(delta.x * factor, delta.y * factor)
+        sink.look(delta.x * sensitivity(), delta.y * sensitivity())
     }
 
-    private fun tap(state: PointerState, position: Offset) {
-        if (!isCursorCaptured()) {
-            sink.cursor(position.x, position.y)
-        }
-        // Menus always use the primary button; gameplay taps follow the
-        // chosen gesture mode (build = place/right, fight = attack/left).
-        val button = if (!isCursorCaptured() || settings().isFightMode) {
-            GlfwKeys.MOUSE_LEFT
-        } else {
-            GlfwKeys.MOUSE_RIGHT
-        }
-        sink.mouse(button, true)
-        sink.mouse(button, false)
-    }
+    // --- Controls ----------------------------------------------------------
 
-    private fun releaseLongPress(state: PointerState) {
-        val button = state.longPressButton ?: return
-        state.longPressButton = null
-        sink.mouse(button, false)
-    }
-
-    private fun cancelLongPress(state: PointerState) {
-        state.longPressDeadline = null
-    }
-
-    // --- Controls -----------------------------------------------------------
-
-    private fun handleControlMove(state: PointerState, position: Offset) {
+    private fun handleControlMove(state: PointerState, position: Offset, previous: Offset) {
         val hit = state.control ?: return
-        val control = hit.control as? ControlDirection ?: return
-        val knob = ControlLayoutResolver.knobOffset(control, hit.bounds, position)
-        knobs[hit.id] = knob
-        val axes = ControlLayoutResolver.axes(control, hit.bounds, position)
-        val keys = ControlLayoutResolver.directionKeys(axes)
-        applyDirectionKeys(state, keys)
+        when (val control = hit.control) {
+            is ControlDirection -> {
+                val knob = ControlLayoutResolver.knobOffset(control, hit.visual, position)
+                knobs[hit.id] = knob
+                val axes = ControlLayoutResolver.axes(control, hit.visual, position)
+                applyDirectionKeys(state, ControlLayoutResolver.directionKeys(axes))
+            }
+
+            is ControlButton -> {
+                if (control.pointerFollow && isCursorCaptured()) {
+                    // Hold the mouse button and turn with the same finger.
+                    val distance = (position - state.start).getDistance()
+                    val wasMoved = state.moved
+                    if (!wasMoved && distance > touchSlopPx) {
+                        state.moved = true
+                    }
+                    if (!state.moved) return
+                    val delta = if (!wasMoved) position - state.start else position - previous
+                    sink.look(delta.x * sensitivity(), delta.y * sensitivity())
+                    return
+                }
+                if (!state.exited && !hit.bounds.contains(position)) {
+                    exitControl(state)
+                }
+            }
+        }
+    }
+
+    private fun exitControl(state: PointerState) {
+        if (state.exited) return
+        state.exited = true
+        val control = state.control?.control as? ControlButton
+        if (control != null && !control.toggle) {
+            executeActions(control.events.release, down = false, state.held)
+        }
+        releaseHeld(state.held)
+        state.control?.let { pressed[it.id] = false }
     }
 
     private fun applyDirectionKeys(state: PointerState, keys: DirectionKeys) {
@@ -311,92 +281,126 @@ class GameInputRouter(
         if (wasDown == isDown) return
         val key = GlfwKeys.key(name) ?: return
         if (isDown) {
-            pressKey(state, key, 0)
+            pressKey(state.held, key)
         } else {
-            releaseKey(state, key)
+            releaseKey(state.held, key)
         }
     }
 
-    private fun releaseControl(state: PointerState) {
-        val control = state.control ?: return
-        if (control.control is ControlDirection) {
+    private fun releaseControl(state: PointerState, commit: Boolean) {
+        val control = state.control?.control ?: return
+        if (control is ControlDirection) {
             state.directionKeys = DirectionKeys()
-        } else {
-            executeActions(control.control.events.release, pressed = false, pointer = state)
+            return
         }
-        releaseLongPress(state)
+        if (control !is ControlButton || state.exited) return
+        if (control.toggle) {
+            if (commit) setToggle(control, !state.toggleBefore)
+        } else {
+            executeActions(control.events.release, down = false, state.held)
+        }
+    }
+
+    private fun setToggle(control: ControlButton, on: Boolean) {
+        val held = toggleHeld.getOrPut(control.id) { HeldActions() }
+        if (on) {
+            executeActions(control.events.press, down = true, held)
+        } else {
+            executeActions(control.events.release, down = false, held)
+            releaseHeld(held)
+            toggleHeld.remove(control.id)
+        }
+        toggled[control.id] = on
     }
 
     // --- Actions ------------------------------------------------------------
 
     private fun executeActions(
         actions: List<ControlAction>,
-        pressed: Boolean,
-        pointer: PointerState,
+        down: Boolean,
+        held: HeldActions,
     ) {
         actions.forEach { action ->
             when (action) {
                 is KeyAction -> {
                     val key = GlfwKeys.key(action.key) ?: return@forEach
                     val modifier = action.modifier?.let(GlfwKeys::key)
-                    if (pressed) {
-                        modifier?.let { pressKey(pointer, it, 0) }
-                        pressKey(pointer, key, 0)
+                    if (down) {
+                        modifier?.let { pressKey(held, it) }
+                        pressKey(held, key)
                     } else {
-                        releaseKey(pointer, key)
-                        modifier?.let { releaseKey(pointer, it) }
+                        releaseKey(held, key)
+                        modifier?.let { releaseKey(held, it) }
                     }
                 }
 
                 is MouseAction -> {
                     val button = GlfwKeys.mouseButton(action.button) ?: return@forEach
-                    if (pressed) {
-                        if (pointer.heldMouse.add(button)) sink.mouse(button, true)
+                    if (down) {
+                        if (held.mouse.add(button)) sink.mouse(button, true)
                     } else {
-                        if (pointer.heldMouse.remove(button)) sink.mouse(button, false)
+                        if (held.mouse.remove(button)) sink.mouse(button, false)
                     }
                 }
 
-                is TextAction -> if (pressed) {
+                is TextAction -> if (down) {
                     action.text.codePoints().forEach { sink.char(it) }
                 }
 
-                OpenChatAction -> if (pressed) sink.openChat()
-                OpenMenuAction -> if (pressed) sink.openMenu()
-                is ToggleGroupAction -> if (pressed) sink.toggleGroup(action.groupId)
-                // Toggling GLFW's cursor mode is the game's decision; the
-                // control format keeps the action for M5 but M3 has nothing
-                // to bind it to.
+                OpenChatAction -> if (down) sink.openChat()
+                OpenMenuAction -> if (down) sink.openMenu()
+                is ToggleGroupAction -> if (down) sink.toggleGroup(action.groupId)
                 ToggleCursorAction -> Unit
             }
         }
     }
 
-    private fun pressKey(pointer: PointerState, key: Int, mods: Int) {
-        if (pointer.heldKeys.add(key)) {
-            sink.key(key, true, mods)
+    private fun pressKey(held: HeldActions, key: Int) {
+        if (held.keys.add(key)) {
+            sink.key(key, true)
         }
     }
 
-    private fun releaseKey(pointer: PointerState, key: Int, mods: Int = 0) {
-        if (pointer.heldKeys.remove(key)) {
-            sink.key(key, false, mods)
-        }
-    }
-
-    private fun releaseTracked(pointer: PointerState) {
-        pointer.heldKeys.toList().forEach { key ->
-            pointer.heldKeys.remove(key)
+    private fun releaseKey(held: HeldActions, key: Int) {
+        if (held.keys.remove(key)) {
             sink.key(key, false)
         }
-        pointer.heldMouse.toList().forEach { button ->
-            pointer.heldMouse.remove(button)
-            sink.mouse(button, false)
-        }
-        pointer.directionKeys = DirectionKeys()
     }
 
+    private fun releaseHeld(held: HeldActions) {
+        held.keys.toList().forEach { key ->
+            held.keys.remove(key)
+            sink.key(key, false)
+        }
+        held.mouse.toList().forEach { button ->
+            held.mouse.remove(button)
+            sink.mouse(button, false)
+        }
+    }
+
+    private fun sensitivity(): Float = settings().lookSensitivity.coerceIn(
+        GameSettings.MIN_SENSITIVITY,
+        GameSettings.MAX_SENSITIVITY,
+    )
+
     // --- Two-finger scroll --------------------------------------------------
+
+    private fun beginScroll(id: Long, position: Offset, freePointers: List<PointerState>) {
+        freePointers.forEach { existing ->
+            existing.owner = Owner.SCROLL
+            existing.tapEligible = false
+        }
+        val state = PointerState(
+            id = id,
+            owner = Owner.SCROLL,
+            start = position,
+            last = position,
+            tapEligible = false,
+        )
+        pointers[id] = state
+        scrollAccum = 0f
+        scrollLastY = scrollCentroidY()
+    }
 
     private fun handleScrollMove() {
         val centroid = scrollCentroidY()
@@ -412,6 +416,14 @@ class GameInputRouter(
         }
     }
 
+    private fun releaseScroll() {
+        if (pointers.values.any { it.owner == Owner.SCROLL }) {
+            scrollLastY = scrollCentroidY()
+            return
+        }
+        scrollAccum = 0f
+    }
+
     private fun scrollCentroidY(): Float {
         val scrollPointers = pointers.values.filter { it.owner == Owner.SCROLL }
         if (scrollPointers.isEmpty()) return 0f
@@ -420,22 +432,24 @@ class GameInputRouter(
 
     private enum class Owner { LOOK, SCROLL, CONTROL }
 
+    private class HeldActions {
+        val keys: MutableSet<Int> = LinkedHashSet()
+        val mouse: MutableSet<Int> = LinkedHashSet()
+    }
+
     private class PointerState(
         val id: Long,
         var owner: Owner,
         val start: Offset,
         var last: Offset,
-        val downAt: Long,
         var moved: Boolean = false,
         var tapEligible: Boolean = false,
-        var blockLook: Boolean = false,
-        var longPressDeadline: Long? = null,
-        var longPressFired: Boolean = false,
-        var longPressButton: Int? = null,
+        var captured: Boolean = false,
+        var exited: Boolean = false,
+        var toggleBefore: Boolean = false,
         var control: ResolvedControl? = null,
         var directionKeys: DirectionKeys = DirectionKeys(),
-        val heldKeys: MutableSet<Int> = LinkedHashSet(),
-        val heldMouse: MutableSet<Int> = LinkedHashSet(),
+        val held: HeldActions = HeldActions(),
     )
 
     private companion object {

@@ -162,6 +162,8 @@ class AndroidGameHost(
             putExtra(GameActivity.EXTRA_INSTANCE_ID, request.instanceId)
             putExtra(GameActivity.EXTRA_ACCENT, launcherSettings?.accent ?: "auto")
             putExtra(GameActivity.EXTRA_LANGUAGE, launcherSettings?.language ?: "system")
+            putExtra(GameActivity.EXTRA_INSTANCE_NAME, request.instanceName)
+            putExtra(GameActivity.EXTRA_VERSION_LINE, request.versionLine)
         }
         val attached = launcher
         if (attached != null) {
@@ -299,6 +301,7 @@ class AndroidGameHost(
                     code = result.exitCode,
                     playSeconds = playSeconds,
                     logPath = result.logPath,
+                    canceled = result.canceled,
                 )
             }
         }

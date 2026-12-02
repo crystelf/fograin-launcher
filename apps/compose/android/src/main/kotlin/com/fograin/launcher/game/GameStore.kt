@@ -49,14 +49,34 @@ class GameStore(filesDir: File) {
             return fallback
         }
         return try {
-            json.decodeFromString(ControlLayout.serializer(), layoutFile.readText())
-                .normalized()
+            val decoded = json.decodeFromString(ControlLayout.serializer(), layoutFile.readText())
+            if (decoded.schema < ControlLayout.SCHEMA) {
+                // Old schemas positioned controls in viewport fractions and
+                // did not have the mouse caps. Restore the built-in geometry
+                // and keep the user's per-group visibility.
+                val migrated = migrateLegacy(decoded)
+                saveLayout(migrated)
+                migrated
+            } else {
+                decoded.normalized()
+            }
         } catch (error: Throwable) {
             Log.w(TAG, "controls/default.json is unreadable; restoring the default", error)
             val fallback = DefaultControls.layout()
             saveLayout(fallback)
             fallback
         }
+    }
+
+    /** Keeps group visibility from a schema 1 file, resets geometry to dp. */
+    private fun migrateLegacy(legacy: ControlLayout): ControlLayout {
+        val visibility = legacy.groups.associate { it.id to it.visible }
+        val fallback = DefaultControls.layout()
+        return fallback.copy(
+            groups = fallback.groups.map { group ->
+                group.copy(visible = visibility[group.id] ?: true)
+            },
+        ).normalized()
     }
 
     fun saveLayout(layout: ControlLayout) {

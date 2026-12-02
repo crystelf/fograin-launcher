@@ -13,9 +13,9 @@
 // `org.lwjgl.system.DisableFunctionChecks=true`; calling one would be a
 // deliberate error, so the entry points that must exist are listed here.
 //
-// The Android LWJGL ABI and the GL4ES capability/GLES3 setup follow FCL's
-// Pojav-based runtime (implementation reference: FCL-Team/FoldCraftLauncher
-// and FCL-Team/LWJGL-Pojav). This file is Fograin's own EGL/GLFW backend.
+// The Android LWJGL ABI and the GL4ES capability/GLES3 setup target the
+// conventions of Android LWJGL builds. This file is Fograin's own EGL/GLFW
+// backend.
 
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
@@ -27,6 +27,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "graphics/surface_slot.h"
 #include "input/input.h"
 #include "log/log.h"
 #include "metrics/metrics.h"
@@ -135,6 +136,11 @@ static int g_surface_height = 16;
 static ANativeWindow *g_native_window = NULL;
 static int g_native_width = 0;
 static int g_native_height = 0;
+/// Set once a `TextureView` surface was published. A window-backed EGL display
+/// never falls back to a pbuffer: losing the surface must not silently render
+/// into an offscreen buffer.
+static int g_window_backed = 0;
+static uint64_t g_surface_generation = 0;
 
 static GLFWmonitor g_monitor;
 static GLFWmonitor *g_monitors[1] = {&g_monitor};
@@ -174,16 +180,55 @@ static double monotonic_seconds(void) {
 /// Reads the `ANativeWindow*` handed over by `GameActivity`.
 ///
 /// The game JVM is a separate VM in the same process; the Surface cannot be
-/// passed as a Java object, so the ART side stores the `ANativeWindow*`
-/// reference and publishes its address in the launch environment.
+/// passed as a Java object, so the ART side publishes the handle through the
+/// native surface slot, which transfers ownership exactly once. The
+/// `FOGRAIN_NATIVE_WINDOW` environment variable is still honoured as a
+/// fallback for a shell that starts the JVM without publishing first.
 static void load_native_window(void) {
     if (g_native_window != NULL) {
+        return;
+    }
+    ANativeWindow *published = NULL;
+    int published_width = 0;
+    int published_height = 0;
+    uint64_t generation = 0;
+    int kind = 0;
+    if (fograin_surface_take(&published, &published_width, &published_height,
+                             &generation, &kind)) {
+        g_window_backed = 1;
+        g_surface_generation = generation;
+        if (kind == FOGRAIN_SURFACE_SIZE) {
+            if (published_width > 0 && published_height > 0) {
+                g_native_width = published_width;
+                g_native_height = published_height;
+            }
+            return;
+        }
+        g_native_window = published;
+        if (published != NULL) {
+            g_native_width = published_width > 0 ? published_width
+                                                 : ANativeWindow_getWidth(published);
+            g_native_height = published_height > 0
+                                  ? published_height
+                                  : ANativeWindow_getHeight(published);
+            if (g_native_width <= 0) {
+                g_native_width = 16;
+            }
+            if (g_native_height <= 0) {
+                g_native_height = 16;
+            }
+            fograin_log(ANDROID_LOG_INFO,
+                        "GLFW using published ANativeWindow %dx%d (#%llu)",
+                        g_native_width, g_native_height,
+                        (unsigned long long)generation);
+        }
         return;
     }
     const char *value = getenv("FOGRAIN_NATIVE_WINDOW");
     if (value == NULL || value[0] == '\0') {
         return;
     }
+    g_window_backed = 1;
     g_native_window = (ANativeWindow *)(intptr_t)strtoull(value, NULL, 10);
     if (g_native_window != NULL) {
         g_native_width = ANativeWindow_getWidth(g_native_window);
@@ -199,6 +244,43 @@ static void load_native_window(void) {
     }
 }
 
+/// Binds [window] to the existing EGL display/context.
+///
+/// Used when the ART side switches to a new `TextureView` surface. The
+/// `EGLContext` survives, so the game keeps its GL resources; only the
+/// `EGLSurface` is replaced.
+static int bind_window_surface(ANativeWindow *window, int width, int height) {
+    if (window == NULL || g_display == EGL_NO_DISPLAY ||
+        g_config == NULL || g_context == EGL_NO_CONTEXT) {
+        return 0;
+    }
+    eglMakeCurrent(g_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    if (g_surface != EGL_NO_SURFACE) {
+        eglDestroySurface(g_display, g_surface);
+        g_surface = EGL_NO_SURFACE;
+    }
+    EGLSurface surface = eglCreateWindowSurface(g_display, g_config, window, NULL);
+    if (surface == EGL_NO_SURFACE) {
+        fograin_log(ANDROID_LOG_ERROR, "surface rebind failed: 0x%x",
+                    eglGetError());
+        return 0;
+    }
+    if (!eglMakeCurrent(g_display, surface, surface, g_context)) {
+        fograin_log(ANDROID_LOG_ERROR, "surface rebind makeCurrent failed: 0x%x",
+                    eglGetError());
+        eglDestroySurface(g_display, surface);
+        return 0;
+    }
+    g_surface = surface;
+    g_surface_width = width > 0 ? width : ANativeWindow_getWidth(window);
+    g_surface_height = height > 0 ? height : ANativeWindow_getHeight(window);
+    g_surface_generation = fograin_surface_generation();
+    fograin_log(ANDROID_LOG_INFO, "EGL surface rebound to %dx%d (#%llu)",
+                g_surface_width, g_surface_height,
+                (unsigned long long)g_surface_generation);
+    return 1;
+}
+
 static int ensure_egl(int width, int height) {
     load_native_window();
     if (g_native_window != NULL) {
@@ -211,27 +293,38 @@ static int ensure_egl(int width, int height) {
     if (height <= 0) {
         height = 16;
     }
-    if (g_egl_ready && g_native_window == NULL &&
-        (g_surface_width != width || g_surface_height != height)) {
-        eglMakeCurrent(g_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-        eglDestroySurface(g_display, g_surface);
-        const EGLint attributes[] = {
-            EGL_WIDTH, width,
-            EGL_HEIGHT, height,
-            EGL_NONE,
-        };
-        g_surface = eglCreatePbufferSurface(g_display, g_config, attributes);
-        g_surface_width = width;
-        g_surface_height = height;
-        if (g_surface == EGL_NO_SURFACE) {
-            fograin_log(ANDROID_LOG_ERROR, "pbuffer resize failed: 0x%x",
-                        eglGetError());
-            g_egl_ready = 0;
-            return 0;
-        }
-        return 1;
-    }
     if (g_egl_ready) {
+        if (g_window_backed) {
+            // Losing the surface keeps the context but leaves nothing to draw
+            // into until the next publication; callers must tolerate a false
+            // return instead of falling back to a pbuffer.
+            if (g_surface != EGL_NO_SURFACE) {
+                return 1;
+            }
+            if (g_native_window == NULL) {
+                return 0;
+            }
+            return bind_window_surface(g_native_window, width, height);
+        }
+        if (g_surface_width != width || g_surface_height != height) {
+            eglMakeCurrent(g_display, EGL_NO_SURFACE, EGL_NO_SURFACE,
+                           EGL_NO_CONTEXT);
+            eglDestroySurface(g_display, g_surface);
+            const EGLint attributes[] = {
+                EGL_WIDTH, width,
+                EGL_HEIGHT, height,
+                EGL_NONE,
+            };
+            g_surface = eglCreatePbufferSurface(g_display, g_config, attributes);
+            g_surface_width = width;
+            g_surface_height = height;
+            if (g_surface == EGL_NO_SURFACE) {
+                fograin_log(ANDROID_LOG_ERROR, "pbuffer resize failed: 0x%x",
+                            eglGetError());
+                g_egl_ready = 0;
+                return 0;
+            }
+        }
         return 1;
     }
     g_display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -239,9 +332,11 @@ static int ensure_egl(int width, int height) {
         fograin_log(ANDROID_LOG_ERROR, "eglInitialize failed: 0x%x", eglGetError());
         return 0;
     }
+    const EGLint surface_type =
+        g_window_backed ? EGL_WINDOW_BIT : EGL_PBUFFER_BIT;
     const EGLint config_attributes_es3[] = {
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
-        EGL_SURFACE_TYPE, g_native_window != NULL ? EGL_WINDOW_BIT : EGL_PBUFFER_BIT,
+        EGL_SURFACE_TYPE, surface_type,
         EGL_RED_SIZE, 8,
         EGL_GREEN_SIZE, 8,
         EGL_BLUE_SIZE, 8,
@@ -252,7 +347,7 @@ static int ensure_egl(int width, int height) {
     };
     const EGLint config_attributes_es2[] = {
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-        EGL_SURFACE_TYPE, g_native_window != NULL ? EGL_WINDOW_BIT : EGL_PBUFFER_BIT,
+        EGL_SURFACE_TYPE, surface_type,
         EGL_RED_SIZE, 8,
         EGL_GREEN_SIZE, 8,
         EGL_BLUE_SIZE, 8,
@@ -276,7 +371,7 @@ static int ensure_egl(int width, int height) {
     if (g_native_window != NULL) {
         g_surface = eglCreateWindowSurface(g_display, g_config, g_native_window,
                                            NULL);
-    } else {
+    } else if (!g_window_backed) {
         const EGLint surface_attributes[] = {
             EGL_WIDTH, width,
             EGL_HEIGHT, height,
@@ -285,6 +380,10 @@ static int ensure_egl(int width, int height) {
         g_surface =
             eglCreatePbufferSurface(g_display, g_config, surface_attributes);
     }
+    // A window-backed display may legitimately have no surface yet (the
+    // TextureView was destroyed before the first poll). The context is still
+    // created so the game can finish booting; the surface is bound when the
+    // ART side publishes the next window.
     const EGLint context_attributes_es3[] = {
         EGL_CONTEXT_CLIENT_VERSION, 3,
         EGL_NONE,
@@ -305,7 +404,8 @@ static int ensure_egl(int width, int height) {
     } else {
         fograin_log(ANDROID_LOG_INFO, "EGL context: OpenGL ES 3");
     }
-    if (g_surface == EGL_NO_SURFACE || g_context == EGL_NO_CONTEXT) {
+    if ((!g_window_backed && g_surface == EGL_NO_SURFACE) ||
+        g_context == EGL_NO_CONTEXT) {
         fograin_log(ANDROID_LOG_ERROR, "EGL surface/context creation failed: 0x%x",
                     eglGetError());
         return 0;
@@ -338,10 +438,18 @@ GLFWAPI void glfwTerminate(void) {
         }
         eglTerminate(g_display);
     }
+    if (g_native_window != NULL) {
+        ANativeWindow_release(g_native_window);
+        g_native_window = NULL;
+    }
+    // A surface published after the last poll is never consumed by a
+    // terminating JVM.
+    fograin_surface_clear();
     g_display = EGL_NO_DISPLAY;
     g_context = EGL_NO_CONTEXT;
     g_surface = EGL_NO_SURFACE;
     g_egl_ready = 0;
+    g_window_backed = 0;
     g_current = NULL;
     g_main_window = NULL;
     g_initialized = 0;
@@ -768,10 +876,115 @@ static void dispatch_input_event(const fograin_input_event *event, void *user) {
 }
 
 // ---------------------------------------------------------------------------
+// Surface lifecycle
+//
+// The Compose side publishes every new `TextureView` surface. Applying the
+// swap on the game thread keeps EGL context ownership thread-affine: only the
+// surface is replaced, the context (and therefore every GL object) survives.
+// ---------------------------------------------------------------------------
+
+static void notify_surface_size(int width, int height) {
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    if (g_main_window != NULL) {
+        g_main_window->width = width;
+        g_main_window->height = height;
+    }
+    if (g_current != NULL) {
+        g_current->width = width;
+        g_current->height = height;
+    }
+    fograin_input_set_window_size(width, height);
+    GLFWwindow *target = g_current != NULL ? g_current : g_main_window;
+    if (target == NULL) {
+        return;
+    }
+    if (g_window_size_callback != NULL) {
+        ((GLFWwindowsizefun)g_window_size_callback)(target, width, height);
+    }
+    if (g_framebuffer_size_callback != NULL) {
+        ((GLFWframebuffersizefun)g_framebuffer_size_callback)(target, width,
+                                                             height);
+    }
+}
+
+static void apply_published_surface(ANativeWindow *window, int width,
+                                    int height) {
+    g_window_backed = 1;
+    if (g_display == EGL_NO_DISPLAY || g_context == EGL_NO_CONTEXT) {
+        // EGL is not up yet: keep the newest window for initialization.
+        if (g_native_window != NULL && g_native_window != window) {
+            ANativeWindow_release(g_native_window);
+        }
+        g_native_window = window;
+        if (window != NULL) {
+            g_native_width = width > 0 ? width : ANativeWindow_getWidth(window);
+            g_native_height = height > 0 ? height : ANativeWindow_getHeight(window);
+            notify_surface_size(g_native_width, g_native_height);
+        }
+        return;
+    }
+    if (window == NULL) {
+        eglMakeCurrent(g_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (g_surface != EGL_NO_SURFACE) {
+            eglDestroySurface(g_display, g_surface);
+            g_surface = EGL_NO_SURFACE;
+        }
+        if (g_native_window != NULL) {
+            ANativeWindow_release(g_native_window);
+            g_native_window = NULL;
+        }
+        fograin_log(ANDROID_LOG_INFO, "surface released; EGL context retained");
+        return;
+    }
+    if (g_native_window != NULL && g_native_window != window) {
+        ANativeWindow_release(g_native_window);
+    }
+    g_native_window = window;
+    g_native_width = width > 0 ? width : ANativeWindow_getWidth(window);
+    g_native_height = height > 0 ? height : ANativeWindow_getHeight(window);
+    if (!bind_window_surface(window, g_native_width, g_native_height)) {
+        fograin_log(ANDROID_LOG_ERROR, "could not bind the new surface");
+        ANativeWindow_release(window);
+        g_native_window = NULL;
+        return;
+    }
+    notify_surface_size(g_surface_width, g_surface_height);
+}
+
+static void pump_surface_events(void) {
+    ANativeWindow *window = NULL;
+    int width = 0;
+    int height = 0;
+    uint64_t generation = 0;
+    int kind = 0;
+    if (!fograin_surface_take(&window, &width, &height, &generation, &kind)) {
+        return;
+    }
+    g_surface_generation = generation;
+    if (kind == FOGRAIN_SURFACE_SIZE) {
+        // Split-screen resize: the window is unchanged, only its dimensions.
+        if (g_native_window != NULL) {
+            g_native_width = width;
+            g_native_height = height;
+            g_surface_width = width;
+            g_surface_height = height;
+            notify_surface_size(width, height);
+        }
+        return;
+    }
+    apply_published_surface(window, width, height);
+}
+
+// ---------------------------------------------------------------------------
 // Events / time
 // ---------------------------------------------------------------------------
 
 GLFWAPI void glfwPollEvents(void) {
+    // Surface swaps arrive from the ART thread; the game thread owns the EGL
+    // surface, so they are applied here before input dispatch.
+    pump_surface_events();
     // The game installs its callbacks before entering the main loop; the first
     // poll is therefore the earliest point where dispatch is safe.
     if (!fograin_input_ready()) {
@@ -1186,11 +1399,9 @@ GLFWAPI int glfwUpdateGamepadMappings(const char *string) {
 // ---------------------------------------------------------------------------
 // GL4ES framebuffer-size hook
 //
-// GL4ES does not know the EGL surface dimensions; FCL's PojavRendererInit
-// resolves `set_getmainfbsize` through the same FunctionProvider it uses for
-// GL and installs a callback (see FCL `ctxbridges/gl_bridge.c`). We expose the
-// current GLFW window size instead of a Surface size; the real ANativeWindow
-// path will replace this in the surface-lifecycle step.
+// GL4ES does not know the EGL surface dimensions. Its `set_getmainfbsize` hook
+// lets the backend report the current window size, which is also what the
+// framebuffer-size path uses after a surface swap.
 // ---------------------------------------------------------------------------
 
 static int g_gl4es_size_installed = 0;

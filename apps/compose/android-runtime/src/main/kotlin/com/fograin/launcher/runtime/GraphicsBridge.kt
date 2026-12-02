@@ -31,6 +31,25 @@ object GraphicsBridge {
     @JvmStatic
     external fun releaseWindow(handle: Long)
 
+    /**
+     * Publishes [handle] as the surface the game should render to.
+     *
+     * Ownership moves to the native slot: neither call this twice with the
+     * same handle nor call [releaseWindow] afterwards. A zero handle reports
+     * that the current surface was destroyed; the game keeps its context and
+     * waits for the next publication.
+     */
+    @JvmStatic
+    external fun publishWindow(handle: Long, width: Int, height: Int)
+
+    /** Updates the size of the published window without rebinding it. */
+    @JvmStatic
+    external fun publishSurfaceSize(width: Int, height: Int)
+
+    /** Releases a published window the game never consumed. */
+    @JvmStatic
+    external fun clearWindow()
+
     /** Updates the viewport after a resize. */
     @JvmStatic
     external fun resize(width: Int, height: Int)

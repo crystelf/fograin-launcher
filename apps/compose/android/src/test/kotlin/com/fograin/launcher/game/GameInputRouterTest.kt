@@ -3,6 +3,7 @@ package com.fograin.launcher.game
 import androidx.compose.ui.geometry.Offset
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class GameInputRouterTest {
@@ -55,16 +56,14 @@ class GameInputRouterTest {
     }
 
     private class Fixture(
-        var settings: GameSettings = GameSettings(swipeAcceleration = false),
+        var settings: GameSettings = GameSettings(),
         var captured: Boolean = true,
     ) {
-        var clock = 0L
         val sink = RecordingSink()
         val router = GameInputRouter(
             sink = sink,
             settings = { settings },
             isCursorCaptured = { captured },
-            now = { clock },
             touchSlopPx = 8f,
         )
         val controls = ControlLayoutResolver.resolve(
@@ -73,11 +72,13 @@ class GameInputRouterTest {
             viewportHeight = 1080f,
             insets = GameInsets(),
             minTouchPx = 144f,
+            density = 3f,
         )
 
         init {
             router.setControls(controls)
             router.viewportWidth = 2400f
+            router.viewportHeight = 1080f
         }
 
         fun bounds(id: String) = controls.first { it.id == id }.bounds
@@ -85,50 +86,88 @@ class GameInputRouterTest {
     }
 
     @Test
-    fun buildModeTapSendsRightClick() {
+    fun gameplayDragTurnsWithoutClicking() {
         val f = Fixture()
-        f.router.onDown(1, f.freePosition())
-        f.clock = 100
-        f.router.onUp(1, f.freePosition())
+        val start = f.freePosition()
+        f.router.onDown(1, start)
+        f.router.onMove(1, start + Offset(100f, 0f))
+        f.router.onUp(1, start + Offset(100f, 0f))
 
+        assertEquals(listOf(Offset(100f, 0f)), f.sink.looks)
+        assertTrue(f.sink.mouse.isEmpty(), "looking must not click")
+    }
+
+    @Test
+    fun gameplayTapDoesNothing() {
+        val f = Fixture()
+        val position = f.freePosition()
+        f.router.onDown(1, position)
+        f.router.onUp(1, position)
+        assertTrue(f.sink.mouse.isEmpty())
+        assertTrue(f.sink.looks.isEmpty())
+        assertTrue(f.sink.cursors.isEmpty())
+    }
+
+    @Test
+    fun menuTouchPutsTheCursorUnderTheFinger() {
+        val f = Fixture(captured = false)
+        f.router.onDown(1, Offset(800f, 300f))
+        f.router.onMove(1, Offset(900f, 320f))
+        f.router.onUp(1, Offset(900f, 320f))
+
+        assertEquals(listOf(Offset(800f, 300f), Offset(900f, 320f)), f.sink.cursors)
+        assertTrue(f.sink.mouse.isEmpty(), "a drag must not click")
+    }
+
+    @Test
+    fun menuTapClicksAtTheFinger() {
+        val f = Fixture(captured = false)
+        val position = Offset(700f, 260f)
+        f.router.onDown(1, position)
+        f.router.onUp(1, position)
+
+        assertEquals(listOf(Offset(700f, 260f)), f.sink.cursors)
+        assertEquals(
+            listOf(GlfwKeys.MOUSE_LEFT to true, GlfwKeys.MOUSE_LEFT to false),
+            f.sink.mouse,
+        )
+    }
+
+    @Test
+    fun attackCapHoldsTheLeftButton() {
+        val f = Fixture()
+        val attack = f.bounds("attack")
+        f.router.onDown(1, attack.center)
+        assertTrue(f.sink.mouse.contains(GlfwKeys.MOUSE_LEFT to true))
+        f.router.onUp(1, attack.center)
+        assertEquals(
+            listOf(GlfwKeys.MOUSE_LEFT to true, GlfwKeys.MOUSE_LEFT to false),
+            f.sink.mouse,
+        )
+    }
+
+    @Test
+    fun useCapHoldsTheRightButton() {
+        val f = Fixture()
+        val use = f.bounds("use")
+        f.router.onDown(1, use.center)
+        f.router.onUp(1, use.center)
         assertEquals(
             listOf(GlfwKeys.MOUSE_RIGHT to true, GlfwKeys.MOUSE_RIGHT to false),
             f.sink.mouse,
         )
-        assertTrue(f.sink.looks.isEmpty())
     }
 
     @Test
-    fun fightModeTapSendsLeftClick() {
-        val f = Fixture(settings = GameSettings(gestureMode = GameSettings.GESTURE_FIGHT))
-        f.router.onDown(1, f.freePosition())
-        f.clock = 100
-        f.router.onUp(1, f.freePosition())
-        assertEquals(
-            listOf(GlfwKeys.MOUSE_LEFT to true, GlfwKeys.MOUSE_LEFT to false),
-            f.sink.mouse,
-        )
-    }
-
-    @Test
-    fun menuTapMovesTheCursorBeforeClicking() {
-        val f = Fixture(captured = false)
-        val position = f.freePosition()
-        f.router.onDown(1, position)
-        f.router.onUp(1, position)
-        assertTrue(f.sink.cursors.last() == position)
-        assertEquals(GlfwKeys.MOUSE_LEFT, f.sink.mouse.first().first)
-    }
-
-    @Test
-    fun longPressHoldsAttackUntilRelease() {
+    fun attackCapTurnsTheCameraWhileHeld() {
         val f = Fixture()
-        f.router.onDown(1, f.freePosition())
-        f.clock = 500
-        f.router.tick()
+        val attack = f.bounds("attack")
+        f.router.onDown(1, attack.center)
+        f.router.onMove(1, attack.center + Offset(120f, 0f))
         assertEquals(listOf(GlfwKeys.MOUSE_LEFT to true), f.sink.mouse)
+        assertEquals(120f, f.sink.looks.single().x, 0.001f)
 
-        f.router.onUp(1, f.freePosition())
+        f.router.onUp(1, attack.center + Offset(120f, 0f))
         assertEquals(
             listOf(GlfwKeys.MOUSE_LEFT to true, GlfwKeys.MOUSE_LEFT to false),
             f.sink.mouse,
@@ -136,55 +175,50 @@ class GameInputRouterTest {
     }
 
     @Test
-    fun longPressUseSendsRightMouse() {
-        val f = Fixture(
-            settings = GameSettings(
-                swipeAcceleration = false,
-                longPressAction = GameSettings.LONG_PRESS_USE,
-            ),
-        )
-        f.router.onDown(1, f.freePosition())
-        f.clock = 500
-        f.router.tick()
-        assertEquals(GlfwKeys.MOUSE_RIGHT, f.sink.mouse.single().first)
+    fun jumpPressesAndReleasesSpace() {
+        val f = Fixture()
+        val jump = f.bounds("jump")
+        f.router.onDown(1, jump.center)
+        assertTrue(f.sink.keys.contains(GlfwKeys.SPACE to true))
+        f.router.onUp(1, jump.center)
+        assertTrue(f.sink.keys.contains(GlfwKeys.SPACE to false))
     }
 
     @Test
-    fun movingCancelsLongPressAndLooks() {
+    fun sneakTapTogglesAndSecondTapReleases() {
         val f = Fixture()
-        val start = f.freePosition()
-        f.router.onDown(1, start)
-        f.clock = 50
-        f.router.onMove(1, start + Offset(60f, 0f))
-        f.clock = 500
-        f.router.tick()
+        val shift = GlfwKeys.LEFT_SHIFT
+        val sneak = f.bounds("sneak")
+        f.router.onDown(1, sneak.center)
+        f.router.onUp(1, sneak.center)
+
+        assertEquals(listOf<Pair<Int, Boolean>>(shift to true), f.sink.keys)
+        assertTrue(f.router.toggled["sneak"] == true)
+
+        f.router.onDown(2, sneak.center)
+        f.router.onUp(2, sneak.center)
+        assertEquals(listOf(shift to true, shift to false), f.sink.keys)
+        assertFalse(f.router.toggled["sneak"] == true)
+    }
+
+    @Test
+    fun slidingOffJumpReleasesItWithoutTapping() {
+        val f = Fixture()
+        val jump = f.bounds("jump")
+        f.router.onDown(1, jump.center)
+        assertTrue(f.sink.keys.contains(GlfwKeys.SPACE to true))
+
+        f.router.onMove(1, Offset(1000f, 500f))
+        assertTrue(f.sink.keys.contains(GlfwKeys.SPACE to false))
+        assertFalse(f.router.pressed["jump"] == true)
+
+        f.router.onUp(1, Offset(1000f, 500f))
+        assertEquals(2, f.sink.keys.size)
         assertTrue(f.sink.mouse.isEmpty())
-        assertEquals(1, f.sink.looks.size)
-        assertEquals(60f, f.sink.looks.first().x, 0.001f)
-
-        f.router.onUp(1, start + Offset(60f, 0f))
-        assertTrue(f.sink.mouse.isEmpty(), "a drag must not also tap")
     }
 
     @Test
-    fun joystickPressesAndReleasesMovementKeys() {
-        val f = Fixture()
-        val move = f.bounds("move")
-        val center = move.center
-        f.router.onDown(1, center)
-        assertTrue(f.router.pressed["move"] == true)
-        f.router.onMove(1, center + Offset(0f, -move.height * 0.45f))
-
-        val forward = GlfwKeys.key(GlfwKeys.NAME_W)!!
-        assertTrue(f.sink.keys.contains(forward to true), "forward should be held")
-
-        f.router.onUp(1, center + Offset(0f, -move.height * 0.45f))
-        assertTrue(f.sink.keys.contains(forward to false), "forward should be released")
-        assertTrue(f.router.pressed["move"] != true)
-    }
-
-    @Test
-    fun secondFreeFingerScrollsInsteadOfTapping() {
+    fun twoFingerDragScrolls() {
         val f = Fixture()
         val first = Offset(1200f, 500f)
         val second = Offset(1300f, 500f)
@@ -200,12 +234,11 @@ class GameInputRouterTest {
     }
 
     @Test
-    fun controlAndLookPointersCoexist() {
+    fun attackAndLookPointersCoexist() {
         val f = Fixture()
-        val jump = f.bounds("jump")
-        f.router.onDown(1, jump.center)
-        val space = GlfwKeys.SPACE
-        assertTrue(f.sink.keys.contains(space to true))
+        val attack = f.bounds("attack")
+        f.router.onDown(1, attack.center)
+        assertTrue(f.sink.mouse.contains(GlfwKeys.MOUSE_LEFT to true))
 
         val look = f.freePosition()
         f.router.onDown(2, look)
@@ -213,8 +246,8 @@ class GameInputRouterTest {
         assertTrue(f.sink.looks.isNotEmpty())
         f.router.onUp(2, look + Offset(40f, 0f))
 
-        f.router.onUp(1, jump.center)
-        assertTrue(f.sink.keys.contains(space to false))
+        f.router.onUp(1, attack.center)
+        assertTrue(f.sink.mouse.contains(GlfwKeys.MOUSE_LEFT to false))
     }
 
     @Test
@@ -227,43 +260,29 @@ class GameInputRouterTest {
     }
 
     @Test
-    fun releaseAllReleasesHeldKeysAndNativeState() {
+    fun releaseAllClearsHeldKeysAndLatchedCaps() {
         val f = Fixture()
-        f.router.onDown(1, f.bounds("jump").center)
-        assertTrue(f.sink.keys.contains(GlfwKeys.SPACE to true))
+        val sneak = f.bounds("sneak")
+        f.router.onDown(1, sneak.center)
+        f.router.onUp(1, sneak.center)
+        assertTrue(f.sink.keys.contains(GlfwKeys.LEFT_SHIFT to true))
+
+        f.router.onDown(2, f.bounds("attack").center)
         f.router.releaseAll()
-        assertTrue(f.sink.keys.contains(GlfwKeys.SPACE to false))
-        assertEquals(1, f.sink.releaseAllCalls)
+
+        assertTrue(f.sink.keys.contains(GlfwKeys.LEFT_SHIFT to false))
+        assertTrue(f.sink.mouse.contains(GlfwKeys.MOUSE_LEFT to false))
+        assertTrue(f.router.toggled.isEmpty())
         assertTrue(f.router.pressed.isEmpty())
+        assertEquals(1, f.sink.releaseAllCalls)
     }
 
     @Test
-    fun leftHalfBlockSuppressesLookButNotTap() {
-        val f = Fixture(settings = GameSettings(swipeAcceleration = false, blockLeftHalf = true))
-        val start = Offset(200f, 500f)
+    fun sensitivityScalesLookDeltas() {
+        val f = Fixture(settings = GameSettings(lookSensitivity = 2f))
+        val start = f.freePosition()
         f.router.onDown(1, start)
-        f.router.onMove(1, start + Offset(60f, 0f))
-        f.router.onUp(1, start + Offset(60f, 0f))
-        assertTrue(f.sink.looks.isEmpty(), "left half must not turn the view")
-
-        f.router.onDown(2, start)
-        f.router.onUp(2, start)
-        assertTrue(f.sink.mouse.isNotEmpty(), "a tap still clicks")
-    }
-
-    @Test
-    fun switchingToScrollReleasesALongPress() {
-        val f = Fixture()
-        val first = f.freePosition()
-        f.router.onDown(1, first)
-        f.clock = 500
-        f.router.tick()
-        assertEquals(GlfwKeys.MOUSE_LEFT to true, f.sink.mouse.first())
-
-        f.router.onDown(2, first + Offset(80f, 0f))
-        assertTrue(
-            f.sink.mouse.contains(GlfwKeys.MOUSE_LEFT to false),
-            "adding a second finger must release a held attack",
-        )
+        f.router.onMove(1, start + Offset(50f, 0f))
+        assertEquals(100f, f.sink.looks.single().x, 0.001f)
     }
 }

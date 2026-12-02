@@ -63,6 +63,8 @@ class LaunchActions(private val model: AppModel) {
                     GameStartRequest(
                         instanceId = instance.id,
                         accountId = accountId,
+                        instanceName = instance.name,
+                        versionLine = instance.versionLine,
                     ),
                 )
                 // Keep the spinner until `game.started` (desktop) or
@@ -145,6 +147,8 @@ class LaunchActions(private val model: AppModel) {
                 }
                 if (wasStopped) {
                     model.showNotice("游戏已停止")
+                } else if (session.canceled) {
+                    model.showNotice("已取消启动")
                 } else if (session.code == 0) {
                     val minutes = (session.playSeconds / 60)
                         .coerceAtMost(Int.MAX_VALUE.toLong())

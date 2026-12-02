@@ -14,8 +14,6 @@ import kotlinx.coroutines.withContext
 
 enum class GameDrawer { LEFT, RIGHT }
 
-enum class GameSettingsTab { GAME, TOUCH, MOUSE, DEBUG }
-
 /**
  * Observable state of the in-game overlay, owned by [GameActivity].
  *
@@ -41,7 +39,6 @@ class GameUiState(
         private set
 
     var drawer by mutableStateOf<GameDrawer?>(null)
-    var settingsTab by mutableStateOf(GameSettingsTab.GAME)
     var chatActive by mutableStateOf(false)
     var logOpen by mutableStateOf(false)
     var exitRequested by mutableStateOf(false)
@@ -51,7 +48,6 @@ class GameUiState(
     var cursorMode by mutableStateOf(InputBridge.CURSOR_DISABLED)
     var cursorPosition by mutableStateOf(Offset.Zero)
     var fps by mutableStateOf<Int?>(null)
-    var memoryMb by mutableStateOf<Int?>(null)
 
     private var saveJob: Job? = null
     private var settingsTouched = false
@@ -136,7 +132,6 @@ class GameUiState(
         if (!gameInputEnabled) return
         suspendInput()
         drawer = drawerSide
-        if (drawerSide == GameDrawer.RIGHT) settingsTab = GameSettingsTab.GAME
     }
 
     fun closeDrawer() {
@@ -180,6 +175,9 @@ class GameUiState(
     }
 
     fun requestReset() {
+        if (resetRequested) return
+        drawer = null
+        suspendInput()
         resetRequested = true
     }
 

@@ -1,8 +1,11 @@
 package com.fograin.launcher.game
 
-import android.os.Debug
 import android.view.Surface as AndroidSurface
 import android.view.TextureView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,20 +30,18 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.fograin.launcher.generated.FograinTokens
 import com.fograin.launcher.platform.CoreLaunchPlan
 import com.fograin.launcher.runtime.InputBridge
-import kotlinx.coroutines.Dispatchers
+import com.fograin.launcher.ui.game.GameLaunchScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 
 /**
  * Composition root of the in-game surface.
  *
  * Layers, bottom to top: the `TextureView` owned by the game JVM, the single
  * pointer router, the drawn controls, the virtual cursor, HUD, menu ball,
- * drawers, chat, log, dialogs.
+ * drawers, chat, log, dialogs, and the launch screen while the JVM boots.
  *
  * The router is fed by one `pointerInput` handler rather than each control, so
  * every pointer has exactly one owner (control, look, or two-finger scroll).
@@ -52,7 +53,10 @@ fun GameOverlay(
     plan: CoreLaunchPlan?,
     ui: GameUiState,
     router: GameInputRouter,
+    instanceName: String,
+    versionLine: String,
     onSurfaceAvailable: (AndroidSurface) -> Unit,
+    onSurfaceSizeChanged: (Int, Int) -> Unit,
     onSurfaceDestroyed: () -> Unit,
     onOpenGameMenu: () -> Unit,
     onShareLog: () -> Unit,
@@ -62,6 +66,7 @@ fun GameOverlay(
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val currentOnSurfaceAvailable by rememberUpdatedState(onSurfaceAvailable)
+    val currentOnSurfaceSizeChanged by rememberUpdatedState(onSurfaceSizeChanged)
     val currentOnSurfaceDestroyed by rememberUpdatedState(onSurfaceDestroyed)
 
     // Release every held key when an overlay opens; the router also calls this
@@ -71,16 +76,16 @@ fun GameOverlay(
     }
 
     LaunchedEffect(Unit) {
-        while (isActive) {
-            router.tick()
-            delay(16)
-        }
-    }
-
-    LaunchedEffect(Unit) {
+        var previousMode = InputBridge.cursorMode()
         while (isActive) {
             val mode = InputBridge.cursorMode()
             if (ui.cursorMode != mode) ui.cursorMode = mode
+            if (previousMode != mode && mode == InputBridge.CURSOR_NORMAL) {
+                // Entering a menu: start from the middle so a drag has equal
+                // room in every direction, and partner the game's own reset.
+                router.centerCursor()
+            }
+            previousMode = mode
             if (!ui.ready && ui.failureKey == null && InputBridge.isReady()) {
                 // The game installed its GLFW callbacks and started polling:
                 // this is the first moment controls can actually reach it.
@@ -90,8 +95,8 @@ fun GameOverlay(
             if (normal) {
                 ui.cursorPosition = Offset(InputBridge.cursorX(), InputBridge.cursorY())
             }
-            // Cursor mode only needs a slow poll; the position needs to track
-            // menu movement smoothly.
+            // Cursor position needs a smooth refresh in menus; gameplay only
+            // polls the mode, and the cursor is hidden there.
             delay(if (normal) 16 else 120)
         }
     }
@@ -103,9 +108,6 @@ fun GameOverlay(
             val frames = InputBridge.frameCount()
             ui.fps = (frames - lastFrames).coerceAtLeast(0L).toInt()
             lastFrames = frames
-            if (ui.settings.showMemory) {
-                ui.memoryMb = withContext(Dispatchers.IO) { processMemoryMb() }
-            }
         }
     }
 
@@ -130,21 +132,30 @@ fun GameOverlay(
             right = WindowInsets.safeDrawing.getRight(density, layoutDirection).toFloat(),
             bottom = WindowInsets.safeDrawing.getBottom(density).toFloat(),
         )
-        val controls = remember(ui.layout, widthPx, heightPx, insets, minTouchPx) {
+        val controls = remember(ui.layout, widthPx, heightPx, insets, minTouchPx, density) {
             ControlLayoutResolver.resolve(
                 layout = ui.layout,
                 viewportWidth = widthPx,
                 viewportHeight = heightPx,
                 insets = insets,
                 minTouchPx = minTouchPx,
+                density = density.density,
             )
         }
         // Hidden controls must not keep an invisible hit area: only gestures
-        // remain active when the user hides the touch layer.
-        val inputControls = if (ui.settings.showTouchControls) controls else emptyList()
+        // remain active when the user hides the touch layer. Before the game
+        // is ready the launch screen owns the surface, so no cap may receive
+        // a stray press.
+        val controlsActive = ui.ready && ui.failureKey == null
+        val inputControls = if (ui.settings.showTouchControls && controlsActive) {
+            controls
+        } else {
+            emptyList()
+        }
         SideEffect {
             router.setControls(inputControls)
             router.viewportWidth = widthPx
+            router.viewportHeight = heightPx
         }
         LaunchedEffect(widthPx, heightPx) {
             InputBridge.setWindowSize(widthPx.toInt(), heightPx.toInt())
@@ -152,13 +163,32 @@ fun GameOverlay(
 
         GameSurface(
             onSurfaceAvailable = { currentOnSurfaceAvailable(it) },
+            onSurfaceSizeChanged = { width, height ->
+                currentOnSurfaceSizeChanged(width, height)
+            },
             onSurfaceDestroyed = { currentOnSurfaceDestroyed() },
         )
+
+        // Opaque while the JVM boots: the game surface is still black, and a
+        // named instance with a stage list is far less alarming than a pill
+        // floating on black.
+        AnimatedVisibility(
+            visible = !ui.ready && ui.failureKey == null,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(240)),
+        ) {
+            GameLaunchScreen(
+                instanceName = instanceName,
+                versionLine = versionLine,
+                stage = ui.stage,
+                onExit = ui::requestExit,
+            )
+        }
 
         GameControlLayer(
             controls = controls,
             router = router,
-            visible = ui.settings.showTouchControls,
+            visible = ui.settings.showTouchControls && controlsActive,
         )
 
         // The single pointer dispatcher. It ignores physical mouse pointers:
@@ -170,12 +200,12 @@ fun GameOverlay(
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Main)
-                            if (!ui.gameInputEnabled) continue
+                            if (!ui.ready || !ui.gameInputEnabled) continue
                             event.changes.forEach { change ->
                                 // A control above this layer (menu ball, HUD
-                                // log button, drawer) already claimed the
-                                // pointer; forwarding it would also turn the
-                                // camera while dragging the ball.
+                                // drawer) already claimed the pointer;
+                                // forwarding it would also turn the camera
+                                // while dragging the ball.
                                 if (change.isConsumed) return@forEach
                                 if (change.type == PointerType.Mouse) return@forEach
                                 val id = change.id.value
@@ -198,16 +228,12 @@ fun GameOverlay(
                 },
         )
 
-
         GameCursor(
             visible = ui.cursorVisible && ui.gameInputEnabled,
             position = ui.cursorPosition,
         )
 
-        GameHud(
-            ui = ui,
-            onOpenLog = ui::openLog,
-        )
+        GameHud(ui = ui)
 
         GameMenuBall(
             ui = ui,
@@ -217,7 +243,6 @@ fun GameOverlay(
 
         GameDrawers(
             ui = ui,
-            plan = plan,
             onOpenLog = ui::openLog,
             onOpenGameMenu = onOpenGameMenu,
         )
@@ -242,7 +267,7 @@ fun GameOverlay(
             notice = ui.notice,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 64.dp),
+                .padding(top = 72.dp),
         )
     }
 }
@@ -250,9 +275,11 @@ fun GameOverlay(
 @Composable
 private fun GameSurface(
     onSurfaceAvailable: (AndroidSurface) -> Unit,
+    onSurfaceSizeChanged: (Int, Int) -> Unit,
     onSurfaceDestroyed: () -> Unit,
 ) {
     val currentAvailable by rememberUpdatedState(onSurfaceAvailable)
+    val currentSizeChanged by rememberUpdatedState(onSurfaceSizeChanged)
     val currentDestroyed by rememberUpdatedState(onSurfaceDestroyed)
     AndroidView(
         modifier = Modifier.fillMaxSize(),
@@ -272,7 +299,9 @@ private fun GameSurface(
                         surface: android.graphics.SurfaceTexture,
                         width: Int,
                         height: Int,
-                    ) = Unit
+                    ) {
+                        currentSizeChanged(width, height)
+                    }
 
                     override fun onSurfaceTextureDestroyed(
                         surface: android.graphics.SurfaceTexture,
@@ -288,12 +317,4 @@ private fun GameSurface(
             }
         },
     )
-}
-
-private fun processMemoryMb(): Int = try {
-    val info = Debug.MemoryInfo()
-    Debug.getMemoryInfo(info)
-    info.totalPss / 1024
-} catch (error: Throwable) {
-    0
 }

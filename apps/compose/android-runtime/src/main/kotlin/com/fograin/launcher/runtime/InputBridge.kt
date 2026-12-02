@@ -39,7 +39,12 @@ object InputBridge {
     @JvmStatic
     external fun setCursorPos(x: Float, y: Float)
 
-    /** Moves the virtual cursor by a delta and queues a cursor callback. */
+    /**
+     * Moves the virtual cursor by a delta and queues a cursor callback.
+     *
+     * In look mode the same entry point accumulates the view delta; the
+     * native bridge switches on the game's cursor mode.
+     */
     @JvmStatic
     external fun addLookDelta(dx: Float, dy: Float)
 

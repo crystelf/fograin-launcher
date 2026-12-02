@@ -7,6 +7,7 @@
 #include <jni.h>
 
 #include "graphics/egl_bridge.h"
+#include "graphics/surface_slot.h"
 #include "log/log.h"
 
 JNIEXPORT jboolean JNICALL
@@ -117,4 +118,34 @@ Java_com_fograin_launcher_runtime_GraphicsBridge_releaseWindow(
     if (handle != 0) {
         ANativeWindow_release((ANativeWindow *)(intptr_t)handle);
     }
+}
+
+// Hands a `TextureView` surface to the game's GLFW thread. The slot owns the
+// handle from here on; the Kotlin side must not release it again.
+JNIEXPORT void JNICALL
+Java_com_fograin_launcher_runtime_GraphicsBridge_publishWindow(
+    JNIEnv *env, jclass clazz, jlong handle, jint width, jint height) {
+    (void)env;
+    (void)clazz;
+    fograin_surface_publish((ANativeWindow *)(intptr_t)handle, width, height);
+}
+
+// Reports a TextureView resize that did not recreate the Surface; the game
+// keeps its EGL surface and only refreshes its window/framebuffer size.
+JNIEXPORT void JNICALL
+Java_com_fograin_launcher_runtime_GraphicsBridge_publishSurfaceSize(
+    JNIEnv *env, jclass clazz, jint width, jint height) {
+    (void)env;
+    (void)clazz;
+    fograin_surface_publish_size(width, height);
+}
+
+// Drops a surface that the game never consumed (launch failed, activity
+// destroyed before the first poll).
+JNIEXPORT void JNICALL
+Java_com_fograin_launcher_runtime_GraphicsBridge_clearWindow(JNIEnv *env,
+                                                             jclass clazz) {
+    (void)env;
+    (void)clazz;
+    fograin_surface_clear();
 }

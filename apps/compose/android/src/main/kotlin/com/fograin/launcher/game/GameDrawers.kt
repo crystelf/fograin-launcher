@@ -1,11 +1,12 @@
 package com.fograin.launcher.game
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -13,13 +14,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -30,12 +35,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.SportsEsports
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,62 +54,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.fograin.launcher.generated.FograinTokens
-import com.fograin.launcher.platform.CoreLaunchPlan
 import com.fograin.launcher.resources.Res
-import com.fograin.launcher.resources.game_debug_abi
-import com.fograin.launcher.resources.game_debug_log_path
-import com.fograin.launcher.resources.game_debug_open_log
-import com.fograin.launcher.resources.game_debug_renderer
-import com.fograin.launcher.resources.game_debug_renderer_hint
+import com.fograin.launcher.resources.game_action_log
+import com.fograin.launcher.resources.game_action_menu
+import com.fograin.launcher.resources.game_action_reset
 import com.fograin.launcher.resources.game_drawer_close
 import com.fograin.launcher.resources.game_drawer_controls
 import com.fograin.launcher.resources.game_drawer_exit
 import com.fograin.launcher.resources.game_drawer_groups
-import com.fograin.launcher.resources.game_drawer_open_game_menu
-import com.fograin.launcher.resources.game_drawer_reset_layout
 import com.fograin.launcher.resources.game_drawer_settings
-import com.fograin.launcher.resources.game_drawer_show_log
 import com.fograin.launcher.resources.game_group_default
-import com.fograin.launcher.resources.game_notice_controls_hidden
 import com.fograin.launcher.resources.game_section_actions
-import com.fograin.launcher.resources.game_section_diagnostics
+import com.fograin.launcher.resources.game_section_controls
 import com.fograin.launcher.resources.game_section_display
-import com.fograin.launcher.resources.game_section_gesture
-import com.fograin.launcher.resources.game_section_mouse
-import com.fograin.launcher.resources.game_setting_block_left
-import com.fograin.launcher.resources.game_setting_block_left_hint
-import com.fograin.launcher.resources.game_setting_cursor_speed
-import com.fograin.launcher.resources.game_setting_gesture_build
-import com.fograin.launcher.resources.game_setting_gesture_fight
-import com.fograin.launcher.resources.game_setting_gesture_hint
-import com.fograin.launcher.resources.game_setting_gesture_mode
-import com.fograin.launcher.resources.game_setting_keep_screen_on
-import com.fograin.launcher.resources.game_setting_keep_screen_on_hint
-import com.fograin.launcher.resources.game_setting_log_scroll
-import com.fograin.launcher.resources.game_setting_long_press
-import com.fograin.launcher.resources.game_setting_long_press_attack
-import com.fograin.launcher.resources.game_setting_long_press_use
 import com.fograin.launcher.resources.game_setting_look_speed
-import com.fograin.launcher.resources.game_setting_max_refresh
-import com.fograin.launcher.resources.game_setting_max_refresh_hint
-import com.fograin.launcher.resources.game_setting_mouse_hint
 import com.fograin.launcher.resources.game_setting_show_controls
 import com.fograin.launcher.resources.game_setting_show_controls_hint
 import com.fograin.launcher.resources.game_setting_show_fps
-import com.fograin.launcher.resources.game_setting_show_memory
-import com.fograin.launcher.resources.game_setting_swipe_accel
-import com.fograin.launcher.resources.game_setting_swipe_accel_hint
-import com.fograin.launcher.resources.game_tab_debug
-import com.fograin.launcher.resources.game_tab_game
-import com.fograin.launcher.resources.game_tab_mouse
-import com.fograin.launcher.resources.game_tab_touch
-import com.fograin.launcher.runtime.RuntimeNative
-import com.fograin.launcher.ui.components.DropdownField
-import com.fograin.launcher.ui.components.SegmentedTabRail
+import com.fograin.launcher.resources.game_setting_touch_hint
 import com.fograin.launcher.ui.settings.SettingsSlider
 import org.jetbrains.compose.resources.stringResource
 import java.util.Locale
@@ -112,21 +85,20 @@ import java.util.Locale
 /**
  * Side panels over the running game.
  *
- * Left: control groups and session actions. Right: the four settings pages.
- * Both use the shared segmented rail/slider/dropdown so the in-game surface
- * reads as the same product as the launcher, while the dark translucent panel
- * keeps it legible over a bright world.
+ * Left: control groups and session actions. Right: a single short settings
+ * page (FPS, look sensitivity) with the quit action pinned to the bottom.
+ * Both reuse the shared surface, slider and switch styles so the in-game
+ * surface reads as the same product as the launcher.
  */
 @Composable
 fun GameDrawers(
     ui: GameUiState,
-    plan: CoreLaunchPlan?,
     onOpenLog: () -> Unit,
     onOpenGameMenu: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val panelWidth = minOf(400.dp, maxWidth * 0.56f)
+        val panelWidth = minOf(340.dp, maxWidth * 0.46f)
         AnimatedVisibility(
             visible = ui.drawer != null,
             enter = fadeIn(tween(120)),
@@ -136,7 +108,7 @@ fun GameDrawers(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.52f))
+                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.48f))
                     .clickable(
                         interactionSource = scrimInteraction,
                         indication = null,
@@ -155,14 +127,7 @@ fun GameDrawers(
                 side = GameDrawer.LEFT,
                 onClose = ui::closeDrawer,
                 title = stringResource(Res.string.game_drawer_controls),
-                footer = {
-                    GameActionRow(
-                        icon = Icons.AutoMirrored.Outlined.Logout,
-                        title = stringResource(Res.string.game_drawer_exit),
-                        destructive = true,
-                        onClick = ui::requestExit,
-                    )
-                },
+                footer = { GameExitButton(onClick = ui::requestExit) },
             ) {
                 ControlsDrawerContent(
                     ui = ui,
@@ -182,21 +147,9 @@ fun GameDrawers(
                 side = GameDrawer.RIGHT,
                 onClose = ui::closeDrawer,
                 title = stringResource(Res.string.game_drawer_settings),
-                footer = {
-                    GameActionRow(
-                        icon = Icons.AutoMirrored.Outlined.Logout,
-                        title = stringResource(Res.string.game_drawer_exit),
-                        destructive = true,
-                        onClick = ui::requestExit,
-                    )
-                },
+                footer = { GameExitButton(onClick = ui::requestExit) },
             ) {
-                SettingsDrawerContent(
-                    ui = ui,
-                    plan = plan,
-                    onOpenLog = onOpenLog,
-                    onOpenGameMenu = onOpenGameMenu,
-                )
+                SettingsDrawerContent(ui = ui)
             }
         }
     }
@@ -208,7 +161,7 @@ private fun DrawerSurface(
     side: GameDrawer,
     onClose: () -> Unit,
     title: String,
-    footer: (@Composable () -> Unit)? = null,
+    footer: @Composable () -> Unit,
     content: @Composable () -> Unit,
 ) {
     val panelInteraction = remember { MutableInteractionSource() }
@@ -224,24 +177,37 @@ private fun DrawerSurface(
                 onClick = {},
             ),
         shape = if (side == GameDrawer.LEFT) {
-            RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)
+            RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp)
         } else {
-            RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
+            RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp)
         },
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
         contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 6.dp,
     ) {
+        // Only the inset on the drawer's own edge matters: a cutout on the
+        // opposite side must not shrink this panel.
+        val insetSides = WindowInsetsSides.Vertical + if (side == GameDrawer.LEFT) {
+            WindowInsetsSides.Start
+        } else {
+            WindowInsetsSides.End
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = FograinTokens.Space.s8, vertical = FograinTokens.Space.s6),
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(insetSides))
+                .padding(horizontal = FograinTokens.Space.s6, vertical = FograinTokens.Space.s4),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
@@ -249,15 +215,18 @@ private fun DrawerSurface(
                     Icon(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = stringResource(Res.string.game_drawer_close),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
-            Spacer(Modifier.height(FograinTokens.Space.s2))
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 content()
             }
-            if (footer != null) {
-                Hairline()
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                thickness = 0.6.dp,
+            )
+            Box(modifier = Modifier.padding(top = FograinTokens.Space.s4)) {
                 footer()
             }
         }
@@ -275,249 +244,93 @@ private fun ControlsDrawerContent(
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        SectionLabel(stringResource(Res.string.game_drawer_groups))
-        ui.layout.groups.forEach { group ->
-            GameToggleRow(
-                title = if (group.id == DefaultControls.GROUP_DEFAULT) {
-                    stringResource(Res.string.game_group_default)
-                } else {
-                    group.name
-                },
-                checked = group.visible,
-                onCheckedChange = { visible ->
-                    ui.updateLayout { it.withGroupVisible(group.id, visible) }
-                },
+        DrawerSection(stringResource(Res.string.game_drawer_groups)) {
+            ui.layout.groups.forEach { group ->
+                DrawerToggleRow(
+                    title = if (group.id == DefaultControls.GROUP_DEFAULT) {
+                        stringResource(Res.string.game_group_default)
+                    } else {
+                        group.name
+                    },
+                    checked = group.visible,
+                    onCheckedChange = { visible ->
+                        ui.updateLayout { it.withGroupVisible(group.id, visible) }
+                    },
+                )
+            }
+            DrawerToggleRow(
+                title = stringResource(Res.string.game_setting_show_controls),
+                subtitle = stringResource(Res.string.game_setting_show_controls_hint),
+                checked = ui.settings.showTouchControls,
+                onCheckedChange = { visible -> setControlsVisible(ui, visible) },
             )
         }
 
-        GameToggleRow(
-            title = stringResource(Res.string.game_setting_show_controls),
-            subtitle = stringResource(Res.string.game_setting_show_controls_hint),
-            checked = ui.settings.showTouchControls,
-            onCheckedChange = { visible -> setControlsVisible(ui, visible) },
-        )
-
-        SectionLabel(stringResource(Res.string.game_section_actions))
-        GameActionRow(
-            icon = Icons.Outlined.RestartAlt,
-            title = stringResource(Res.string.game_drawer_reset_layout),
-            onClick = ui::requestReset,
-        )
-        GameActionRow(
-            icon = Icons.Outlined.SportsEsports,
-            title = stringResource(Res.string.game_drawer_open_game_menu),
-            onClick = {
-                ui.closeDrawer()
-                onOpenGameMenu()
-            },
-        )
-        GameActionRow(
-            icon = Icons.AutoMirrored.Outlined.Article,
-            title = stringResource(Res.string.game_drawer_show_log),
-            onClick = onOpenLog,
-        )
-    }
-}
-
-@Composable
-private fun SettingsDrawerContent(
-    ui: GameUiState,
-    plan: CoreLaunchPlan?,
-    onOpenLog: () -> Unit,
-    onOpenGameMenu: () -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        SegmentedTabRail(
-            options = GameSettingsTab.entries,
-            selected = ui.settingsTab,
-            onSelect = { ui.settingsTab = it },
-            label = { tabLabel(it) },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(FograinTokens.Space.s4))
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            when (ui.settingsTab) {
-                GameSettingsTab.GAME -> GameTabContent(ui, onOpenLog, onOpenGameMenu)
-                GameSettingsTab.TOUCH -> TouchTabContent(ui)
-                GameSettingsTab.MOUSE -> MouseTabContent(ui)
-                GameSettingsTab.DEBUG -> DebugTabContent(ui, plan, onOpenLog)
+        DrawerSection(stringResource(Res.string.game_section_actions)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = FograinTokens.Space.s2),
+                horizontalArrangement = Arrangement.spacedBy(FograinTokens.Space.s3),
+            ) {
+                DrawerActionTile(
+                    icon = Icons.Outlined.RestartAlt,
+                    title = stringResource(Res.string.game_action_reset),
+                    onClick = ui::requestReset,
+                    modifier = Modifier.weight(1f),
+                )
+                DrawerActionTile(
+                    icon = Icons.Outlined.SportsEsports,
+                    title = stringResource(Res.string.game_action_menu),
+                    onClick = {
+                        ui.closeDrawer()
+                        onOpenGameMenu()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                DrawerActionTile(
+                    icon = Icons.AutoMirrored.Outlined.Article,
+                    title = stringResource(Res.string.game_action_log),
+                    onClick = onOpenLog,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
+        Spacer(Modifier.height(FograinTokens.Space.s2))
     }
 }
 
 @Composable
-private fun GameTabContent(
-    ui: GameUiState,
-    onOpenLog: () -> Unit,
-    onOpenGameMenu: () -> Unit,
-) {
-    SectionLabel(stringResource(Res.string.game_section_display))
-    GameToggleRow(
-        title = stringResource(Res.string.game_setting_show_fps),
-        checked = ui.settings.showFps,
-        onCheckedChange = { value -> ui.updateSettings { it.copy(showFps = value) } },
-    )
-    GameToggleRow(
-        title = stringResource(Res.string.game_setting_show_memory),
-        checked = ui.settings.showMemory,
-        onCheckedChange = { value -> ui.updateSettings { it.copy(showMemory = value) } },
-    )
-    GameToggleRow(
-        title = stringResource(Res.string.game_setting_keep_screen_on),
-        subtitle = stringResource(Res.string.game_setting_keep_screen_on_hint),
-        checked = ui.settings.keepScreenOn,
-        onCheckedChange = { value -> ui.updateSettings { it.copy(keepScreenOn = value) } },
-    )
-    GameToggleRow(
-        title = stringResource(Res.string.game_setting_max_refresh),
-        subtitle = stringResource(Res.string.game_setting_max_refresh_hint),
-        checked = ui.settings.maxRefreshRate,
-        onCheckedChange = { value -> ui.updateSettings { it.copy(maxRefreshRate = value) } },
-    )
-
-    SectionLabel(stringResource(Res.string.game_section_actions))
-    GameActionRow(
-        icon = Icons.Outlined.SportsEsports,
-        title = stringResource(Res.string.game_drawer_open_game_menu),
-        onClick = {
-            ui.closeDrawer()
-            onOpenGameMenu()
-        },
-    )
-    GameActionRow(
-        icon = Icons.AutoMirrored.Outlined.Article,
-        title = stringResource(Res.string.game_drawer_show_log),
-        onClick = onOpenLog,
-    )
-    GameToggleRow(
-        title = stringResource(Res.string.game_setting_log_scroll),
-        checked = ui.settings.logAutoScroll,
-        onCheckedChange = { value -> ui.updateSettings { it.copy(logAutoScroll = value) } },
-    )
-}
-
-@Composable
-private fun TouchTabContent(ui: GameUiState) {
-    SectionLabel(stringResource(Res.string.game_section_gesture))
-    Text(
-        text = stringResource(Res.string.game_setting_gesture_mode),
-        style = MaterialTheme.typography.bodyLarge,
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.padding(top = FograinTokens.Space.s2),
-    )
-    Spacer(Modifier.height(FograinTokens.Space.s3))
-    SegmentedTabRail(
-        options = listOf(GameSettings.GESTURE_BUILD, GameSettings.GESTURE_FIGHT),
-        selected = ui.settings.gestureMode,
-        onSelect = { mode -> ui.updateSettings { it.copy(gestureMode = mode) } },
-        label = { mode ->
-            if (mode == GameSettings.GESTURE_FIGHT) {
-                stringResource(Res.string.game_setting_gesture_fight)
-            } else {
-                stringResource(Res.string.game_setting_gesture_build)
-            }
-        },
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Text(
-        text = stringResource(Res.string.game_setting_gesture_hint),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = FograinTokens.Space.s3),
-    )
-
-    GameChoiceRow(
-        title = stringResource(Res.string.game_setting_long_press),
-        value = if (ui.settings.longPressAction == GameSettings.LONG_PRESS_USE) {
-            stringResource(Res.string.game_setting_long_press_use)
-        } else {
-            stringResource(Res.string.game_setting_long_press_attack)
-        },
-        options = listOf(
-            stringResource(Res.string.game_setting_long_press_attack) to {
-                ui.updateSettings { it.copy(longPressAction = GameSettings.LONG_PRESS_ATTACK) }
-            },
-            stringResource(Res.string.game_setting_long_press_use) to {
-                ui.updateSettings { it.copy(longPressAction = GameSettings.LONG_PRESS_USE) }
-            },
-        ),
-    )
-
-    GameToggleRow(
-        title = stringResource(Res.string.game_setting_block_left),
-        subtitle = stringResource(Res.string.game_setting_block_left_hint),
-        checked = ui.settings.blockLeftHalf,
-        onCheckedChange = { value -> ui.updateSettings { it.copy(blockLeftHalf = value) } },
-    )
-    GameToggleRow(
-        title = stringResource(Res.string.game_setting_swipe_accel),
-        subtitle = stringResource(Res.string.game_setting_swipe_accel_hint),
-        checked = ui.settings.swipeAcceleration,
-        onCheckedChange = { value -> ui.updateSettings { it.copy(swipeAcceleration = value) } },
-    )
-    GameToggleRow(
-        title = stringResource(Res.string.game_setting_show_controls),
-        subtitle = stringResource(Res.string.game_setting_show_controls_hint),
-        checked = ui.settings.showTouchControls,
-        onCheckedChange = { value -> setControlsVisible(ui, value) },
-    )
-}
-
-@Composable
-private fun MouseTabContent(ui: GameUiState) {
-    SectionLabel(stringResource(Res.string.game_section_mouse))
-    GameSliderRow(
-        title = stringResource(Res.string.game_setting_look_speed),
-        value = ui.settings.mouseSensitivity,
-        onValueChange = { value -> ui.updateSettings { it.copy(mouseSensitivity = value) } },
-    )
-    GameSliderRow(
-        title = stringResource(Res.string.game_setting_cursor_speed),
-        value = ui.settings.cursorSpeed,
-        onValueChange = { value -> ui.updateSettings { it.copy(cursorSpeed = value) } },
-    )
-    Text(
-        text = stringResource(Res.string.game_setting_mouse_hint),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = FograinTokens.Space.s4),
-    )
-}
-
-@Composable
-private fun DebugTabContent(ui: GameUiState, plan: CoreLaunchPlan?, onOpenLog: () -> Unit) {
-    SectionLabel(stringResource(Res.string.game_section_diagnostics))
-    GameReadOnlyRow(
-        title = stringResource(Res.string.game_debug_renderer),
-        value = rendererLabel(plan?.renderer),
-    )
-    GameReadOnlyRow(
-        title = stringResource(Res.string.game_debug_abi),
-        value = "${RuntimeNative.abiName()} · ${RuntimeNative.abiVersion()}",
-    )
-    GameReadOnlyRow(
-        title = stringResource(Res.string.game_debug_log_path),
-        value = plan?.logFile.orEmpty().ifEmpty { "—" },
-        monospace = true,
-    )
-    Text(
-        text = stringResource(Res.string.game_debug_renderer_hint),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = FograinTokens.Space.s2),
-    )
-    GameActionRow(
-        icon = Icons.AutoMirrored.Outlined.Article,
-        title = stringResource(Res.string.game_debug_open_log),
-        onClick = onOpenLog,
-    )
-    Spacer(Modifier.height(FograinTokens.Space.s4))
+private fun SettingsDrawerContent(ui: GameUiState) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+    ) {
+        DrawerSection(stringResource(Res.string.game_section_display)) {
+            DrawerToggleRow(
+                title = stringResource(Res.string.game_setting_show_fps),
+                checked = ui.settings.showFps,
+                onCheckedChange = { value -> ui.updateSettings { it.copy(showFps = value) } },
+            )
+        }
+        DrawerSection(stringResource(Res.string.game_section_controls)) {
+            DrawerSliderRow(
+                title = stringResource(Res.string.game_setting_look_speed),
+                value = ui.settings.lookSensitivity,
+                onValueChange = { value ->
+                    ui.updateSettings { it.copy(lookSensitivity = value) }
+                },
+            )
+            Text(
+                text = stringResource(Res.string.game_setting_touch_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = FograinTokens.Space.s2, bottom = FograinTokens.Space.s3),
+            )
+        }
+        Spacer(Modifier.height(FograinTokens.Space.s2))
+    }
 }
 
 private fun setControlsVisible(ui: GameUiState, visible: Boolean) {
@@ -527,28 +340,38 @@ private fun setControlsVisible(ui: GameUiState, visible: Boolean) {
 }
 
 @Composable
-private fun tabLabel(tab: GameSettingsTab): String = when (tab) {
-    GameSettingsTab.GAME -> stringResource(Res.string.game_tab_game)
-    GameSettingsTab.TOUCH -> stringResource(Res.string.game_tab_touch)
-    GameSettingsTab.MOUSE -> stringResource(Res.string.game_tab_mouse)
-    GameSettingsTab.DEBUG -> stringResource(Res.string.game_tab_debug)
-}
-
-@Composable
-private fun SectionLabel(text: String) {
+private fun DrawerSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
+        text = title,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Medium,
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(
-            top = FograinTokens.Space.s7,
+            start = FograinTokens.Space.s2,
+            top = FograinTokens.Space.s6,
             bottom = FograinTokens.Space.s2,
         ),
     )
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(FograinTokens.Radius.card),
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.55f),
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f),
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FograinTokens.Space.s4, vertical = FograinTokens.Space.s1),
+            content = content,
+        )
+    }
 }
 
 @Composable
-private fun GameToggleRow(
+private fun DrawerToggleRow(
     title: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
@@ -557,15 +380,16 @@ private fun GameToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = FograinTokens.Space.s3),
+            .padding(vertical = FograinTokens.Space.s2),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(FograinTokens.Space.s4),
+        horizontalArrangement = Arrangement.spacedBy(FograinTokens.Space.s3),
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             if (subtitle != null) {
@@ -578,95 +402,68 @@ private fun GameToggleRow(
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
-    Hairline()
 }
 
 @Composable
-private fun GameActionRow(
+private fun DrawerActionTile(
     icon: ImageVector,
     title: String,
     onClick: () -> Unit,
-    destructive: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = FograinTokens.Space.s5),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(FograinTokens.Space.s4),
+    Surface(
+        modifier = modifier.height(60.dp),
+        shape = RoundedCornerShape(FograinTokens.Radius.control),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f),
+        ),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (destructive) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            modifier = Modifier.size(20.dp),
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (destructive) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            modifier = Modifier.weight(1f),
-        )
-        Icon(
-            imageVector = Icons.Outlined.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(onClick = onClick)
+                .padding(horizontal = FograinTokens.Space.s2, vertical = FograinTokens.Space.s2),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(19.dp),
+            )
+            Spacer(Modifier.height(FograinTokens.Space.s1))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
-    Hairline()
 }
 
 @Composable
-private fun GameChoiceRow(
-    title: String,
-    value: String,
-    options: List<Pair<String, () -> Unit>>,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = FograinTokens.Space.s4),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(FograinTokens.Space.s4),
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        DropdownField(value = value, options = options, enabled = true)
-    }
-    Hairline()
-}
-
-@Composable
-private fun GameSliderRow(
+private fun DrawerSliderRow(
     title: String,
     value: Float,
     onValueChange: (Float) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth().padding(top = FograinTokens.Space.s3)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(top = FograinTokens.Space.s2)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
             Text(
                 text = String.format(Locale.ROOT, "%.2f×", value),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -681,43 +478,27 @@ private fun GameSliderRow(
 }
 
 @Composable
-private fun GameReadOnlyRow(
-    title: String,
-    value: String,
-    monospace: Boolean = false,
-) {
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = FograinTokens.Space.s4)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+private fun GameExitButton(onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp),
+        shape = RoundedCornerShape(FograinTokens.Radius.control),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+            contentColor = MaterialTheme.colorScheme.error,
+        ),
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Outlined.Logout,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
         )
+        Spacer(Modifier.width(FograinTokens.Space.s2))
         Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontFamily = if (monospace) FontFamily.Monospace else null,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
+            text = stringResource(Res.string.game_drawer_exit),
+            style = MaterialTheme.typography.labelLarge,
         )
     }
-    Hairline()
-}
-
-@Composable
-private fun Hairline() {
-    HorizontalDivider(
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-        thickness = 0.6.dp,
-    )
-}
-
-private fun rendererLabel(id: String?): String = when (id?.lowercase()) {
-    "gl4es" -> "GL4ES"
-    "angle" -> "ANGLE"
-    "zink" -> "Zink"
-    "virgl" -> "VirGL"
-    null, "" -> "—"
-    else -> id
 }

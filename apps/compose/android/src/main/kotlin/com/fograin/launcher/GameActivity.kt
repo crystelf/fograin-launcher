@@ -8,7 +8,6 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -18,7 +17,6 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.runtime.LaunchedEffect
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
@@ -72,6 +70,11 @@ import java.io.File
  * Since M3 this activity also owns the input surface: touch pointers go through
  * one router into the native queue, physical keyboards/mice are translated
  * here, and the overlay exposes touch controls, drawers, chat and the log.
+ *
+ * Since M3.5 every `TextureView` surface is republished through a native slot.
+ * When the view loses its surface (rotation, split screen, folding) the game
+ * drops only its `EGLSurface`; the `EGLContext` and the running world survive
+ * and the next surface is bound on the game thread.
  */
 @OptIn(ExperimentalResourceApi::class)
 class GameActivity : ComponentActivity() {
@@ -91,8 +94,9 @@ class GameActivity : ComponentActivity() {
     private var finished = false
     private var startedAtMs = 0L
     private var runtimeStarted = false
-    private var pendingSurface: Surface? = null
-    private var nativeWindowHandle: Long? = null
+    private var publishedWindow = 0L
+    private var instanceName = ""
+    private var versionLine = ""
 
     private var lastMouseX = 0f
     private var lastMouseY = 0f
@@ -143,6 +147,8 @@ class GameActivity : ComponentActivity() {
             intent.getStringExtra(EXTRA_PLAN_PATH),
         )
         plan = envelope?.plan
+        instanceName = intent.getStringExtra(EXTRA_INSTANCE_NAME).orEmpty()
+        versionLine = intent.getStringExtra(EXTRA_VERSION_LINE).orEmpty()
         val seed = GameSettings.fromCore(envelope?.android)
         val accent = intent.getStringExtra(EXTRA_ACCENT) ?: "auto"
         val language = AppLanguage.fromWire(intent.getStringExtra(EXTRA_LANGUAGE))
@@ -162,7 +168,6 @@ class GameActivity : ComponentActivity() {
             isCursorCaptured = {
                 InputBridge.cursorMode() == InputBridge.CURSOR_DISABLED
             },
-            now = { SystemClock.uptimeMillis() },
             touchSlopPx = ViewConfiguration.get(this).scaledTouchSlop.toFloat(),
         )
         ui.attachInputRelease(::releaseGameInput)
@@ -193,14 +198,14 @@ class GameActivity : ComponentActivity() {
                     val shareTitle = stringResource(Res.string.game_log_share)
                     val shareFailure = stringResource(Res.string.game_log_share_failed)
                     BackHandler { handleBack() }
-                    LaunchedEffect(ui.settings.keepScreenOn, ui.settings.maxRefreshRate) {
-                        applyWindowSettings()
-                    }
                     GameOverlay(
                         plan = plan,
                         ui = ui,
                         router = router,
+                        instanceName = instanceName,
+                        versionLine = versionLine,
                         onSurfaceAvailable = ::onSurfaceAvailable,
+                        onSurfaceSizeChanged = ::onSurfaceSizeChanged,
                         onSurfaceDestroyed = ::onSurfaceDestroyed,
                         onOpenGameMenu = ::openGameMenu,
                         onShareLog = { shareLog(shareTitle, shareFailure) },
@@ -217,29 +222,23 @@ class GameActivity : ComponentActivity() {
     }
 
     /**
-     * Starts the embedded JVM once, handing the current Surface to the game's
-     * GLFW shim as `ANativeWindow*`. The shim creates its own EGL window
-     * surface, so the splash renderer must not own an EGL context for the same
-     * surface; game plans skip the splash entirely.
+     * Starts the embedded JVM once.
+     *
+     * The current surface has already been published to the native slot; the
+     * game's GLFW shim takes it and creates its own EGL window surface. The
+     * splash renderer must not own an EGL context for the same surface, so
+     * game plans skip the splash entirely.
      */
     private fun startRuntime() {
         if (runtimeStarted) return
         val current = plan ?: return
         val game = isGamePlan
-        val surface = pendingSurface
-        if (game && surface == null) return
+        if (game && publishedWindow == 0L) return
         val env = HashMap(current.env)
-        if (game && surface != null) {
-            val handle = GraphicsBridge.acquireWindow(surface)
-            if (handle == 0L) {
-                ui.fail(
-                    "error.game.graphics_unavailable",
-                    "ANativeWindow_fromSurface returned NULL",
-                )
-                return
-            }
-            nativeWindowHandle = handle
-            env["FOGRAIN_NATIVE_WINDOW"] = handle.toString()
+        if (game) {
+            // The surface slot is the authoritative hand-off; the variable is
+            // the fallback for a legacy shell and for debugging.
+            env["FOGRAIN_NATIVE_WINDOW"] = publishedWindow.toString()
         }
         runtimeStarted = true
         runtime.start(
@@ -274,29 +273,53 @@ class GameActivity : ComponentActivity() {
     }
 
     private fun onSurfaceAvailable(surface: Surface) {
-        pendingSurface = surface
-        if (isGamePlan) {
-            if (!runtimeStarted) {
-                startRuntime()
-            }
-        } else {
+        if (!isGamePlan) {
             splash.start(surface)
+            return
+        }
+        if (!publishSurface(surface)) return
+        if (!runtimeStarted) {
+            startRuntime()
         }
     }
 
+    /**
+     * Hands the current `TextureView` surface to the game's GLFW thread.
+     *
+     * The native slot owns the window afterwards, so this method never keeps a
+     * handle to release. A new surface arriving while the JVM runs is consumed
+     * by the game's next `glfwPollEvents`, which rebinds its EGL surface and
+     * keeps the GL context (and the world) alive.
+     */
+    private fun publishSurface(surface: Surface): Boolean {
+        val handle = GraphicsBridge.acquireWindow(surface)
+        if (handle == 0L) {
+            ui.fail(
+                "error.game.graphics_unavailable",
+                "ANativeWindow_fromSurface returned NULL",
+            )
+            return false
+        }
+        publishedWindow = handle
+        GraphicsBridge.publishWindow(handle, 0, 0)
+        return true
+    }
+
+    private fun onSurfaceSizeChanged(width: Int, height: Int) {
+        if (!isGamePlan || publishedWindow == 0L || width <= 0 || height <= 0) return
+        GraphicsBridge.publishSurfaceSize(width, height)
+    }
+
     private fun onSurfaceDestroyed() {
-        pendingSurface = null
         if (!isGamePlan) {
             splash.stop()
-        } else if (runtimeStarted) {
-            // M2 surface rebuild is still a known gap: the game's EGL surface
-            // is bound to the first ANativeWindow. Keep the session running
-            // and let the result path report a crash if the driver aborts.
-            android.util.Log.w(
-                "GameActivity",
-                "game surface destroyed while the JVM is running",
-            )
+            return
         }
+        // Tell the game thread to drop its EGL surface. The context stays, so
+        // the next publication resumes rendering without restarting the JVM.
+        publishedWindow = 0L
+        GraphicsBridge.publishWindow(0, 0, 0)
+        android.util.Log.i("GameActivity", "game surface destroyed; waiting for a new one")
     }
 
     // --- Input --------------------------------------------------------------
@@ -347,7 +370,7 @@ class GameActivity : ComponentActivity() {
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             return super.dispatchKeyEvent(event)
         }
-        if (ui.chatActive || !ui.gameInputEnabled) {
+        if (ui.chatActive || !ui.gameInputEnabled || !ui.ready) {
             return super.dispatchKeyEvent(event)
         }
         val glfwKey = AndroidKeyMap.toGlfw(event.keyCode) ?: return super.dispatchKeyEvent(event)
@@ -385,7 +408,7 @@ class GameActivity : ComponentActivity() {
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-        if (!::ui.isInitialized || !ui.gameInputEnabled) {
+        if (!::ui.isInitialized || !ui.gameInputEnabled || !ui.ready) {
             return super.dispatchGenericMotionEvent(event)
         }
         if (!event.isFromSource(InputDevice.SOURCE_MOUSE)) {
@@ -419,7 +442,7 @@ class GameActivity : ComponentActivity() {
                 lastMouseX = event.x
                 lastMouseY = event.y
                 if (InputBridge.cursorMode() == InputBridge.CURSOR_DISABLED) {
-                    val sensitivity = ui.settings.mouseSensitivity
+                    val sensitivity = ui.settings.lookSensitivity
                     InputBridge.addLookDelta(dx * sensitivity, dy * sensitivity)
                 } else {
                     InputBridge.setCursorPos(event.x, event.y)
@@ -431,7 +454,7 @@ class GameActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (!::ui.isInitialized || !ui.gameInputEnabled ||
+        if (!::ui.isInitialized || !ui.gameInputEnabled || !ui.ready ||
             !event.isFromSource(InputDevice.SOURCE_MOUSE)
         ) {
             return super.dispatchTouchEvent(event)
@@ -468,13 +491,14 @@ class GameActivity : ComponentActivity() {
                 val dy = event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y)
                 if (dx == 0f && dy == 0f) return
                 if (InputBridge.cursorMode() == InputBridge.CURSOR_DISABLED) {
-                    val sensitivity = ui.settings.mouseSensitivity
+                    val sensitivity = ui.settings.lookSensitivity
                     InputBridge.addLookDelta(dx * sensitivity, dy * sensitivity)
                 } else {
-                    val speed = ui.settings.cursorSpeed
+                    // Captured pointers only report deltas; one pixel of
+                    // mouse movement is one pixel of cursor movement.
                     InputBridge.setCursorPos(
-                        InputBridge.cursorX() + dx * speed,
-                        InputBridge.cursorY() + dy * speed,
+                        InputBridge.cursorX() + dx,
+                        InputBridge.cursorY() + dy,
                     )
                 }
             }
@@ -571,8 +595,10 @@ class GameActivity : ComponentActivity() {
 
     override fun onDestroy() {
         splash.stop()
-        nativeWindowHandle?.let { GraphicsBridge.releaseWindow(it) }
-        nativeWindowHandle = null
+        // Releases a window published after the last poll; a consumed window
+        // is owned (and released) by the game's GLFW backend.
+        GraphicsBridge.clearWindow()
+        publishedWindow = 0L
         releasePointerCapture()
         // `JvmGameRuntime.stop` waits for the result to be delivered before it
         // kills `:game`; calling it here (not before `finish()`) keeps the
@@ -602,24 +628,6 @@ class GameActivity : ComponentActivity() {
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
     }
-
-    private fun applyWindowSettings() {
-        if (ui.settings.keepScreenOn) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-        val target = if (ui.settings.maxRefreshRate) maxRefreshRate() else 0f
-        if (window.attributes.preferredRefreshRate != target) {
-            window.attributes = window.attributes.apply {
-                preferredRefreshRate = target
-            }
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun maxRefreshRate(): Float =
-        windowManager.defaultDisplay.supportedModes.maxOfOrNull { it.refreshRate } ?: 0f
 
     // --- Session result -----------------------------------------------------
 
@@ -689,12 +697,15 @@ class GameActivity : ComponentActivity() {
         finished = true
         ui.cancelExit()
         splash.stop()
-        nativeWindowHandle?.let { GraphicsBridge.releaseWindow(it) }
-        nativeWindowHandle = null
+        GraphicsBridge.clearWindow()
+        publishedWindow = 0L
         val instanceId = intent.getStringExtra(EXTRA_INSTANCE_ID)
             ?: plan?.instanceId
             ?: ""
         val failureKey = ui.failureKey
+        // Leaving before the first poll means nothing was played; the launcher
+        // should say "launch canceled", not "game exited after 0 minutes".
+        val canceled = failureKey == null && !ui.ready
         val result = CoreSessionResult(
             instanceId = instanceId,
             exitCode = if (failureKey == null) 0 else -1,
@@ -703,6 +714,7 @@ class GameActivity : ComponentActivity() {
             renderer = plan?.renderer,
             messageKey = failureKey,
             detail = ui.failureDetail,
+            canceled = canceled,
         )
         android.util.Log.i(
             "GameActivity",
@@ -726,6 +738,8 @@ class GameActivity : ComponentActivity() {
         const val EXTRA_RESULT_PATH = "com.fograin.launcher.extra.RESULT_PATH"
         const val EXTRA_ACCENT = "com.fograin.launcher.extra.ACCENT"
         const val EXTRA_LANGUAGE = "com.fograin.launcher.extra.LANGUAGE"
+        const val EXTRA_INSTANCE_NAME = "com.fograin.launcher.extra.INSTANCE_NAME"
+        const val EXTRA_VERSION_LINE = "com.fograin.launcher.extra.VERSION_LINE"
         const val ACTION_STOP = "com.fograin.launcher.action.STOP_GAME"
         private const val PLAN_FILE = "game-plan.json"
         private const val RESULT_FILE = "game-session-result.json"

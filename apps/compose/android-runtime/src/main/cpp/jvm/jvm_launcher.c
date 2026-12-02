@@ -9,8 +9,8 @@
 // returns the process exit code. It never returns to a usable UI: the `:game`
 // process is torn down afterwards.
 //
-// The JRE preload/JAVA_HOME setup follows FCL's `jre_launcher.c` (FCL-Team/
-// FoldCraftLauncher); the implementation here is independent.
+// The JRE preload/JAVA_HOME setup matches what Android OpenJDK runtime packs
+// expect; the implementation here is independent.
 
 #include <dlfcn.h>
 #include <jni.h>
@@ -105,9 +105,10 @@ static void extend_library_path(const char *java_home, const char *jvm_path,
 
 /// Preloads the JRE libraries the embedded launcher needs.
 ///
-/// FCL does the same before `JLI_Launch` (see `jre_launcher.c` and
-/// `FCLauncher.setUpJavaRuntime`). Without `libjvm.so` already loaded,
-/// `JLI_Launch` tries to exec the pack's `bin/java` and the app process dies.
+/// Android runtime packs need `libjvm.so` (and its sibling libraries) loaded
+/// before `JLI_Launch`. Otherwise the launcher tries to exec the pack's
+/// `bin/java`, which SELinux refuses for app-private files, and the process
+/// dies.
 static void preload_jre(const char *java_home, const char *jvm_path) {
     static const char *const libraries[] = {
         "libjava.so", "libnet.so", "libnio.so", "libzip.so", "libjimage.so",
@@ -379,15 +380,14 @@ Java_com_fograin_launcher_runtime_VMLauncher_launch(
     if (java_home != NULL) {
         // The pack's `libjli`/`libjvm` expect `JAVA_HOME`, the sibling
         // libraries already loaded and the pack's `lib` directory on the
-        // search path. FCL's `jre_launcher.c` preloads the same set before
-        // calling `JLI_Launch`.
+        // search path. Preload the same set before calling `JLI_Launch`.
         setenv("JAVA_HOME", java_home, 1);
         extend_library_path(java_home, jvm_path, jli_path);
         preload_jre(java_home, jvm_path);
     }
 
     void *jli_handle = NULL;
-    // The Android runtime packs FCL ships are patched to exec `bin/java` from
+    // The Android runtime packs used here are patched to exec `bin/java` from
     // `JAVA_HOME` when `JLI_Launch` cannot find a preloaded JVM. App-private
     // files are not executable under SELinux, so the default is the
     // `JNI_CreateJavaVM` path. Set `FOGRAIN_USE_JLI=1` for packs that are known

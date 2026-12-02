@@ -493,6 +493,12 @@ impl LaunchPlan {
         let classpath_string = join_classpath(&classpath);
 
         let game_dir = instance.game_dir(layout);
+        // A fresh Android instance starts with mobile-friendly graphics
+        // settings. The values are applied once per instance; edits made in
+        // the game's options screen afterwards win.
+        if let PlanTarget::Android(_) = target {
+            crate::options::apply_android_defaults_for_launch(&game_dir);
+        }
         // Android natives are shipped by the runtime module, not extracted from
         // the version json; the directory is the effective library path.
         let natives_dir = match target {
@@ -2657,6 +2663,37 @@ mod tests {
         rebuilt.push(plan.main_class.clone());
         rebuilt.extend(plan.game_args.iter().cloned());
         assert_eq!(rebuilt, plan.args);
+    }
+
+    #[test]
+    fn android_plan_applies_mobile_game_defaults_once() {
+        let (_directory, layout) = layout();
+        let instance = Instance::create(&layout, "1.20.1", "1.20.1").expect("instance");
+        install_fixture_version(
+            &layout,
+            &instance,
+            "1.20.1",
+            include_str!("../tests/fixtures/versions/1.20.1.json"),
+        );
+        let game_dir = instance.game_dir(&layout);
+        build_android_plan(&layout, &instance, "1.20.1");
+
+        let options_path = game_dir.join("options.txt");
+        let options = std::fs::read_to_string(&options_path).expect("options");
+        assert!(options.contains("renderDistance:3"));
+        assert!(options.contains("simulationDistance:5"));
+        assert!(options.contains("graphicsMode:0"));
+        assert!(options.contains("particles:2"));
+        // The refresh rate is not capped by the launcher.
+        assert!(!options.contains("maxFps"));
+
+        // A later in-game change survives the next launch.
+        std::fs::write(&options_path, "renderDistance:10\nfov:0.5\n").expect("edit");
+        build_android_plan(&layout, &instance, "1.20.1");
+        assert_eq!(
+            std::fs::read_to_string(&options_path).expect("options"),
+            "renderDistance:10\nfov:0.5\n"
+        );
     }
 
     #[test]

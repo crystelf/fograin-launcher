@@ -20,6 +20,7 @@ add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 add_library(fograin_runtime SHARED
     graphics/egl_bridge.c
     graphics/graphics_bridge.c
+    graphics/surface_slot.c
     input/input.c
     input/input_bridge.c
     jvm/jvm_launcher.c

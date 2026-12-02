@@ -19,7 +19,7 @@ class GameStoreTest {
 
     @Test
     fun settingsSeedIsUsedWhenNoFileExists() = withStore { store, _ ->
-        val seed = GameSettings(showFps = true, gestureMode = GameSettings.GESTURE_FIGHT)
+        val seed = GameSettings(showFps = true, lookSensitivity = 1.8f)
         assertEquals(seed.normalized(), store.loadSettings(seed))
     }
 
@@ -27,9 +27,7 @@ class GameStoreTest {
     fun settingsSurviveARoundTrip() = withStore { store, _ ->
         val settings = GameSettings(
             showFps = true,
-            showMemory = true,
-            gestureMode = GameSettings.GESTURE_FIGHT,
-            mouseSensitivity = 2.5f,
+            lookSensitivity = 2.5f,
             ballX = 0.2f,
             ballY = 0.7f,
         ).normalized()
@@ -44,6 +42,31 @@ class GameStoreTest {
         target.writeText("{not json")
         val seed = GameSettings(showFps = true)
         assertEquals(seed.normalized(), store.loadSettings(seed))
+    }
+
+    @Test
+    fun legacyLayoutKeepsVisibilityButResetsGeometry() = withStore { store, directory ->
+        val target = File(directory, "${GameStore.GAME_DIR}/${GameStore.CONTROLS_DIR}/" +
+            GameStore.DEFAULT_LAYOUT_FILE)
+        target.parentFile?.mkdirs()
+        target.writeText(
+            """{"schema":2,"id":"default","name":"Default","groups":[""" +
+                """{"id":"default","name":"Default","visible":false,""" +
+                """"controls":[{"type":"button","id":"legacy","x":10,"y":20,""" +
+                """"w":100,"h":100}]}]}""",
+        )
+
+        val loaded = store.loadLayout()
+        assertEquals(ControlLayout.SCHEMA, loaded.schema)
+        assertTrue(loaded.groups.none { it.visible }, "group visibility carries over")
+        assertTrue(
+            loaded.groups.flatMap { it.controls }.none { it.id == "legacy" },
+            "old geometry is replaced by the current default",
+        )
+        assertEquals(
+            DefaultControls.layout().normalized().groups.first().controls.map { it.id },
+            loaded.groups.first().controls.map { it.id },
+        )
     }
 
     @Test

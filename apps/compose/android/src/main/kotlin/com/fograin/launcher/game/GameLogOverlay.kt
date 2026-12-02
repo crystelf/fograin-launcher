@@ -30,7 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,7 +45,6 @@ import androidx.compose.ui.unit.dp
 import com.fograin.launcher.generated.FograinTokens
 import com.fograin.launcher.resources.Res
 import com.fograin.launcher.resources.game_drawer_close
-import com.fograin.launcher.resources.game_log_auto_scroll
 import com.fograin.launcher.resources.game_log_empty
 import com.fograin.launcher.resources.game_log_missing
 import com.fograin.launcher.resources.game_log_share
@@ -90,8 +88,9 @@ fun GameLogOverlay(
         }
     }
 
-    LaunchedEffect(lines.size, ui.settings.logAutoScroll) {
-        if (ui.settings.logAutoScroll && lines.isNotEmpty()) {
+    LaunchedEffect(lines.size) {
+        // The viewer exists to watch a launch; always follow the tail.
+        if (lines.isNotEmpty()) {
             listState.scrollToItem(lines.lastIndex)
         }
     }
@@ -193,24 +192,6 @@ fun GameLogOverlay(
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
                         thickness = 0.6.dp,
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = FograinTokens.Space.s2),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(Res.string.game_log_auto_scroll),
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Switch(
-                            checked = ui.settings.logAutoScroll,
-                            onCheckedChange = { value ->
-                                ui.updateSettings { it.copy(logAutoScroll = value) }
-                            },
-                        )
-                    }
                     Text(
                         text = logFile.orEmpty().ifBlank { "—" },
                         style = MaterialTheme.typography.labelSmall,
@@ -218,6 +199,7 @@ fun GameLogOverlay(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = FograinTokens.Space.s3),
                     )
                 }
             }

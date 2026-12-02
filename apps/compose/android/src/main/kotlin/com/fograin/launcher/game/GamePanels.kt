@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -38,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.fograin.launcher.generated.FograinTokens
 import com.fograin.launcher.resources.Res
@@ -53,47 +53,64 @@ import com.fograin.launcher.resources.game_failure_back
 import com.fograin.launcher.resources.game_failure_detail
 import com.fograin.launcher.resources.game_failure_hide_detail
 import com.fograin.launcher.resources.game_failure_view_log
+import com.fograin.launcher.resources.game_launch_cancel
+import com.fograin.launcher.resources.game_launch_cancel_keep
+import com.fograin.launcher.resources.game_launch_cancel_message
+import com.fograin.launcher.resources.game_launch_cancel_title
 import com.fograin.launcher.resources.game_start_failed
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun GameExitDialog(ui: GameUiState, onConfirm: () -> Unit) {
+    // While the runtime is still booting there is no world to save; asking
+    // about "unsaved progress" would be wrong.
+    val launching = !ui.ready
     GameModal(
         visible = ui.exitRequested,
         onDismiss = ui::cancelExit,
     ) {
         Text(
-            text = stringResource(Res.string.game_exit_title),
+            text = stringResource(
+                if (launching) {
+                    Res.string.game_launch_cancel_title
+                } else {
+                    Res.string.game_exit_title
+                },
+            ),
             style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
         )
-        Spacer(Modifier.height(FograinTokens.Space.s4))
+        Spacer(Modifier.height(FograinTokens.Space.s3))
         Text(
-            text = stringResource(Res.string.game_exit_message),
+            text = stringResource(
+                if (launching) {
+                    Res.string.game_launch_cancel_message
+                } else {
+                    Res.string.game_exit_message
+                },
+            ),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(FograinTokens.Space.s8))
-        Row(
-            modifier = Modifier.align(Alignment.End),
-            horizontalArrangement = Arrangement.spacedBy(FograinTokens.Space.s2),
-        ) {
-            TextButton(
-                onClick = ui::cancelExit,
-                modifier = Modifier.height(48.dp),
-            ) {
-                Text(stringResource(Res.string.game_exit_cancel))
-            }
-            Button(
-                onClick = onConfirm,
-                modifier = Modifier.height(48.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-            ) {
-                Text(stringResource(Res.string.game_exit_confirm))
-            }
-        }
+        Spacer(Modifier.height(FograinTokens.Space.s6))
+        DialogActions(
+            cancelText = stringResource(
+                if (launching) {
+                    Res.string.game_launch_cancel_keep
+                } else {
+                    Res.string.game_exit_cancel
+                },
+            ),
+            confirmText = stringResource(
+                if (launching) {
+                    Res.string.game_launch_cancel
+                } else {
+                    Res.string.game_exit_confirm
+                },
+            ),
+            onCancel = ui::cancelExit,
+            onConfirm = onConfirm,
+        )
     }
 }
 
@@ -106,32 +123,21 @@ fun GameResetDialog(ui: GameUiState) {
         Text(
             text = stringResource(Res.string.game_drawer_reset_title),
             style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
         )
-        Spacer(Modifier.height(FograinTokens.Space.s4))
+        Spacer(Modifier.height(FograinTokens.Space.s3))
         Text(
             text = stringResource(Res.string.game_drawer_reset_hint),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(FograinTokens.Space.s8))
-        Row(
-            modifier = Modifier.align(Alignment.End),
-            horizontalArrangement = Arrangement.spacedBy(FograinTokens.Space.s2),
-        ) {
-            TextButton(onClick = ui::cancelReset, modifier = Modifier.height(48.dp)) {
-                Text(stringResource(Res.string.game_cancel))
-            }
-            Button(
-                onClick = ui::resetLayout,
-                modifier = Modifier.height(48.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-            ) {
-                Text(stringResource(Res.string.game_drawer_reset_confirm))
-            }
-        }
+        Spacer(Modifier.height(FograinTokens.Space.s6))
+        DialogActions(
+            cancelText = stringResource(Res.string.game_cancel),
+            confirmText = stringResource(Res.string.game_drawer_reset_confirm),
+            onCancel = ui::cancelReset,
+            onConfirm = ui::resetLayout,
+        )
     }
 }
 
@@ -157,12 +163,14 @@ fun GameFailurePanel(
         Text(
             text = stringResource(Res.string.game_start_failed),
             style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.error,
         )
-        Spacer(Modifier.height(FograinTokens.Space.s4))
+        Spacer(Modifier.height(FograinTokens.Space.s3))
         Text(
             text = failureMessage(failureKey),
             style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
         )
         val detail = ui.failureDetail
         if (!detail.isNullOrBlank()) {
@@ -189,7 +197,7 @@ fun GameFailurePanel(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 160.dp),
+                        .heightIn(max = 140.dp),
                     shape = RoundedCornerShape(FograinTokens.Radius.control),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
@@ -207,24 +215,54 @@ fun GameFailurePanel(
                 }
             }
         }
-        Spacer(Modifier.height(FograinTokens.Space.s8))
-        Row(
-            modifier = Modifier.align(Alignment.End),
-            horizontalArrangement = Arrangement.spacedBy(FograinTokens.Space.s2),
+        Spacer(Modifier.height(FograinTokens.Space.s6))
+        DialogActions(
+            cancelText = stringResource(Res.string.game_failure_view_log),
+            confirmText = stringResource(Res.string.game_failure_back),
+            onCancel = onOpenLog,
+            onConfirm = onExit,
+        )
+    }
+}
+
+@Composable
+private fun DialogActions(
+    cancelText: String,
+    confirmText: String,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(FograinTokens.Space.s3),
+    ) {
+        TextButton(
+            onClick = onCancel,
+            modifier = Modifier
+                .weight(1f)
+                .height(44.dp),
         ) {
-            TextButton(onClick = onOpenLog, modifier = Modifier.height(48.dp)) {
-                Text(stringResource(Res.string.game_failure_view_log))
-            }
-            Button(
-                onClick = onExit,
-                modifier = Modifier.height(48.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-            ) {
-                Text(stringResource(Res.string.game_failure_back))
-            }
+            Text(
+                text = cancelText,
+                maxLines = 1,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+        Button(
+            onClick = onConfirm,
+            modifier = Modifier
+                .weight(1f)
+                .height(44.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError,
+            ),
+        ) {
+            Text(
+                text = confirmText,
+                maxLines = 1,
+                style = MaterialTheme.typography.labelLarge,
+            )
         }
     }
 }
@@ -258,9 +296,10 @@ private fun GameModal(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            // `fillMaxWidth` then `widthIn` cannot shrink a fixed-width box:
-            // measure the cap from the current window instead.
-            val panelWidth = minOf(460.dp, maxWidth * 0.92f)
+            // A single inner padding: the card owns its background, the
+            // content never draws over the rounded edge.
+            val panelWidth = minOf(360.dp, maxWidth * 0.9f)
+            val panelMaxHeight = maxHeight * 0.86f
             Surface(
                 modifier = Modifier
                     .width(panelWidth)
@@ -268,14 +307,20 @@ private fun GameModal(
                         interactionSource = interaction,
                         indication = null,
                         onClick = {},
-                    )
-                    .padding(FograinTokens.Space.s10),
-                shape = RoundedCornerShape(20.dp),
+                    ),
+                shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 tonalElevation = 8.dp,
+                shadowElevation = 10.dp,
             ) {
-                Column(content = content)
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = panelMaxHeight)
+                        .verticalScroll(rememberScrollState())
+                        .padding(FograinTokens.Space.s9),
+                    content = content,
+                )
             }
         }
     }

@@ -202,6 +202,12 @@ fun JavaRuntimeScreen(
                                 enabled = java.androidPackTaskId == null,
                             )
                         }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = stringResource(Res.string.android_runtime_defaults),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
                 java.androidIndexError?.let { indexError ->

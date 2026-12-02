@@ -35,7 +35,7 @@ class ControlLayoutTest {
                     id = "g",
                     name = "g",
                     controls = listOf(
-                        ControlButton(id = "a", x = -20, y = 2000, w = 1, h = 5000),
+                        ControlButton(id = "a", x = -20, y = 9000, w = 1, h = 5000),
                         ControlButton(id = "a", x = 1, y = 1, w = 100, h = 100),
                         ControlDirection(
                             id = "b",
@@ -55,9 +55,9 @@ class ControlLayoutTest {
         assertEquals(2, layout.groups.first().controls.size)
         val first = layout.groups.first().controls.first()
         assertEquals(0, first.x)
-        assertEquals(1000, first.y)
+        assertEquals(ControlLayout.MAX_MARGIN, first.y)
         assertEquals(ControlLayout.MIN_EXTENT, first.w)
-        assertEquals(1000, first.h)
+        assertEquals(ControlLayout.MAX_EXTENT, first.h)
     }
 
     @Test
@@ -69,7 +69,7 @@ class ControlLayoutTest {
             insets = GameInsets(left = 100f, right = 120f, top = 40f, bottom = 30f),
             minTouchPx = 144f,
         )
-        assertEquals(7, controls.size)
+        assertEquals(8, controls.size)
         controls.forEach { resolved ->
             assertTrue(
                 resolved.bounds.left >= 100f - 0.01f,
@@ -84,6 +84,60 @@ class ControlLayoutTest {
             assertTrue(resolved.bounds.width >= 144f - 0.01f)
             assertTrue(resolved.bounds.height >= 144f - 0.01f)
         }
+    }
+
+    @Test
+    fun anchoredControlsShareOneRightMargin() {
+        val controls = ControlLayoutResolver.resolve(
+            layout = DefaultControls.layout(),
+            viewportWidth = 2400f,
+            viewportHeight = 1080f,
+            insets = GameInsets(),
+            minTouchPx = 144f,
+            density = 3f,
+        )
+        val rightEdge = 2400f
+        val rightCluster = listOf("jump", "sneak", "use")
+        val margins = rightCluster.map { id ->
+            rightEdge - controls.first { it.id == id }.visual.right
+        }.distinct()
+        assertEquals(1, margins.size, "the right cluster must share one margin")
+        assertEquals(60f, margins.first(), 0.01f) // 20 dp at 3x
+        assertEquals(
+            282f,
+            rightEdge - controls.first { it.id == "attack" }.visual.right,
+            0.01f,
+        ) // one key plus the gap to the left of jump
+
+        val jump = controls.first { it.id == "jump" }
+        val sneak = controls.first { it.id == "sneak" }
+        val attack = controls.first { it.id == "attack" }
+        val use = controls.first { it.id == "use" }
+        assertEquals(192f, jump.visual.height, 0.01f) // 64 dp
+        assertEquals(192f, attack.visual.height, 0.01f)
+        assertEquals(192f, use.visual.height, 0.01f)
+        assertEquals(168f, sneak.visual.height, 0.01f) // 56 dp
+        assertEquals(24f, sneak.visual.top - jump.visual.bottom, 0.01f) // 8 dp
+        assertEquals(30f, jump.visual.top - use.visual.bottom, 0.01f) // 10 dp
+        assertEquals(30f, jump.visual.left - attack.visual.right, 0.01f) // 10 dp
+        assertEquals(jump.visual.top, attack.visual.top, 0.01f)
+    }
+
+    @Test
+    fun smallKeycapsGrowTheirTouchTargetWithoutMovingTheVisual() {
+        val controls = ControlLayoutResolver.resolve(
+            layout = DefaultControls.layout(),
+            viewportWidth = 2400f,
+            viewportHeight = 1080f,
+            insets = GameInsets(),
+            minTouchPx = 144f,
+            density = 3f,
+        )
+        val inventory = controls.first { it.id == "inventory" }
+        assertEquals(132f, inventory.visual.width, 0.01f) // 44 dp
+        assertEquals(144f, inventory.bounds.width, 0.01f) // 48 dp target
+        assertEquals(inventory.visual.center.x, inventory.bounds.center.x, 0.01f)
+        assertEquals(inventory.visual.center.y, inventory.bounds.center.y, 0.01f)
     }
 
     @Test
@@ -130,17 +184,6 @@ class ControlLayoutTest {
         val knob = ControlLayoutResolver.knobOffset(control, bounds, Offset(1000f, 200f))
         assertTrue(abs(knob.x - 200f) < 0.01f)
         assertTrue(abs(knob.y) < 0.01f)
-    }
-
-    @Test
-    fun swipeAccelerationBoostsFastMovesOnly() {
-        val slow = ControlLayoutResolver.lookFactor(2f, 1f, accelerate = true)
-        val fast = ControlLayoutResolver.lookFactor(60f, 1f, accelerate = true)
-        val off = ControlLayoutResolver.lookFactor(60f, 1f, accelerate = false)
-        assertTrue(fast > slow)
-        assertEquals(1f, off, 0.001f)
-        // The clamp keeps extreme events bounded.
-        assertTrue(ControlLayoutResolver.lookFactor(10_000f, 3f, true) < 6f)
     }
 
     @Test

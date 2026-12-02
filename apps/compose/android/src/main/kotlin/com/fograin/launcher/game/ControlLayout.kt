@@ -6,14 +6,24 @@ import kotlinx.serialization.Serializable
 /**
  * On-screen control layout.
  *
- * Coordinates follow the runtime plan (§6.3): `x`/`y` are thousandths of the
- * safe drawing area's width/height, `w`/`h` are thousandths of its height. That
- * keeps a button's aspect ratio stable across aspect ratios and means the
- * layout JSON can be shared between devices.
+ * Schema 2 stores sizes and margins in density-independent pixels instead of
+ * fractions of the screen. A 64 dp jump key is the same physical size on a
+ * phone and on a tablet, and an edge anchor keeps the right-hand cluster
+ * aligned no matter how wide the window is.
  *
- * The model is versioned (`schema`) so an editor (M5) can migrate layouts. The
- * built-in layout uses localized label keys; user layouts may carry literal
- * labels.
+ * Every control is anchored to one corner of the safe area:
+ *
+ * ```text
+ * TOP_LEFT      x →, y ↓          TOP_RIGHT       ← x, y ↓
+ * BOTTOM_LEFT   x →, y ↑          BOTTOM_RIGHT    ← x, y ↑
+ * ```
+ *
+ * [Control.x] and [Control.y] are the margin from the anchored edges, [width]
+ * and [height] are the control's own size, all in dp.
+ *
+ * The model is versioned (`schema`) so an editor can migrate layouts: older
+ * schemas are replaced by the built-in layout on load (group visibility is
+ * preserved by the store).
  */
 @Serializable
 data class ControlLayout(
@@ -55,10 +65,17 @@ data class ControlLayout(
     )
 
     companion object {
-        const val SCHEMA = 1
+        /** Layout schema; schema 1 (viewport fractions) is no longer accepted. */
+        const val SCHEMA = 3
 
-        /** Smallest serialized control size; the renderer still enforces 48 dp. */
+        /** Smallest control extent in dp; the renderer still enforces 48 dp. */
         const val MIN_EXTENT = 40
+
+        /** Largest control extent in dp; guards a corrupt or edited file. */
+        const val MAX_EXTENT = 400
+
+        /** Largest anchor margin in dp. */
+        const val MAX_MARGIN = 4000
     }
 }
 
@@ -76,7 +93,7 @@ data class ControlGroup(
     val controls: List<Control> = emptyList(),
 )
 
-/** Visual style; M3 renders the built-in glass style from theme tokens. */
+/** Visual style; the built-in glass style comes from the theme tokens. */
 @Serializable
 data class ControlStyle(
     val fill: String = "#66000000",
@@ -85,26 +102,51 @@ data class ControlStyle(
     val corner: Int = 16,
 )
 
+/** Corner of the safe area a control is positioned from. */
+@Serializable
+enum class ControlAnchor {
+    @SerialName("top_left")
+    TOP_LEFT,
+
+    @SerialName("top_right")
+    TOP_RIGHT,
+
+    @SerialName("bottom_left")
+    BOTTOM_LEFT,
+
+    @SerialName("bottom_right")
+    BOTTOM_RIGHT,
+}
+
 @Serializable
 sealed class Control {
     abstract val id: String
+
+    /** Margin from the anchored horizontal edge, in dp. */
     abstract val x: Int
+
+    /** Margin from the anchored vertical edge, in dp. */
     abstract val y: Int
     abstract val w: Int
     abstract val h: Int
+    abstract val anchor: ControlAnchor
     abstract val style: String
     abstract val visibility: ControlVisibility
     abstract val events: ControlEvents
+
+    /** Fallback text for user layouts; built-in controls render their key. */
     abstract val label: String
+
+    /** Localization key for the control's purpose (read by screen readers). */
     abstract val labelKey: String?
 
     abstract fun withBounds(x: Int, y: Int, w: Int, h: Int): Control
 
     fun normalized(): Control = withBounds(
-        x = x.coerceIn(0, 1000),
-        y = y.coerceIn(0, 1000),
-        w = w.coerceIn(ControlLayout.MIN_EXTENT, 1000),
-        h = h.coerceIn(ControlLayout.MIN_EXTENT, 1000),
+        x = x.coerceIn(0, ControlLayout.MAX_MARGIN),
+        y = y.coerceIn(0, ControlLayout.MAX_MARGIN),
+        w = w.coerceIn(ControlLayout.MIN_EXTENT, ControlLayout.MAX_EXTENT),
+        h = h.coerceIn(ControlLayout.MIN_EXTENT, ControlLayout.MAX_EXTENT),
     )
 }
 
@@ -116,11 +158,19 @@ data class ControlButton(
     override val y: Int,
     override val w: Int,
     override val h: Int,
+    override val anchor: ControlAnchor = ControlAnchor.TOP_LEFT,
     override val style: String = "default",
     override val visibility: ControlVisibility = ControlVisibility.IN_GAME,
     override val events: ControlEvents = ControlEvents(),
     override val label: String = "",
     override val labelKey: String? = null,
+    /** Tap toggles the bound key instead of pressing it only while held. */
+    val toggle: Boolean = false,
+    /**
+     * Dragging past the touch slop turns the camera while the bound mouse
+     * button stays held, so mining or placing can be aimed in one gesture.
+     */
+    val pointerFollow: Boolean = false,
 ) : Control() {
     override fun withBounds(x: Int, y: Int, w: Int, h: Int): Control =
         copy(x = x, y = y, w = w, h = h)
@@ -134,11 +184,13 @@ data class ControlDirection(
     override val y: Int,
     override val w: Int,
     override val h: Int,
+    override val anchor: ControlAnchor = ControlAnchor.BOTTOM_LEFT,
     override val style: String = "default",
     override val visibility: ControlVisibility = ControlVisibility.IN_GAME,
     override val events: ControlEvents = ControlEvents(),
     override val label: String = "",
     override val labelKey: String? = null,
+    /** Dead zone as a percentage of the stick radius. */
     val deadZone: Int = 12,
 ) : Control() {
     override fun withBounds(x: Int, y: Int, w: Int, h: Int): Control =
@@ -161,8 +213,6 @@ enum class ControlVisibility {
 data class ControlEvents(
     val press: List<ControlAction> = emptyList(),
     val release: List<ControlAction> = emptyList(),
-    val longPress: List<ControlAction> = emptyList(),
-    val doubleTap: List<ControlAction> = emptyList(),
 )
 
 @Serializable

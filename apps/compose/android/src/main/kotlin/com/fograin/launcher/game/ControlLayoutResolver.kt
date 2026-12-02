@@ -2,7 +2,7 @@ package com.fograin.launcher.game
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -14,10 +14,17 @@ data class GameInsets(
     val bottom: Float = 0f,
 )
 
-/** A control with its pixel bounds for one viewport. */
+/**
+ * A control with its pixel bounds for one viewport.
+ *
+ * [bounds] is the touch target; [visual] is what is drawn. They differ when a
+ * small keycap (44 dp) is grown to the 48 dp minimum target so a fingertip
+ * still hits it without the button looking oversized.
+ */
 data class ResolvedControl(
     val control: Control,
     val bounds: Rect,
+    val visual: Rect = bounds,
 ) {
     val id: String get() = control.id
 
@@ -33,11 +40,11 @@ data class DirectionKeys(
 )
 
 /**
- * Converts the thousandths-based layout into pixels.
+ * Converts the dp layout into pixels for the current viewport.
  *
- * `w`/`h` are relative to the usable height (not width) so a round button stays
- * round on every aspect ratio. Bounds are clamped inside the safe area and
- * grown to the 48 dp minimum touch target before hit testing.
+ * Controls are anchored to a corner of the safe area, so the action cluster
+ * keeps a constant margin from the right edge at any aspect ratio, and its
+ * vertical stack keeps its 10 dp rhythm.
  */
 object ControlLayoutResolver {
 
@@ -49,21 +56,60 @@ object ControlLayoutResolver {
         viewportHeight: Float,
         insets: GameInsets,
         minTouchPx: Float,
+        density: Float = 1f,
     ): List<ResolvedControl> {
         if (viewportWidth <= 0f || viewportHeight <= 0f) return emptyList()
+        val scale = if (density.isFinite() && density > 0f) density else 1f
         val safeLeft = insets.left.coerceIn(0f, viewportWidth)
         val safeTop = insets.top.coerceIn(0f, viewportHeight)
         val usableWidth = (viewportWidth - safeLeft - insets.right).coerceAtLeast(1f)
         val usableHeight = (viewportHeight - safeTop - insets.bottom).coerceAtLeast(1f)
+        val minTarget = max(minTouchPx, 1f)
         return layout.visibleControls().mapNotNull { visible ->
             val control = visible.control
-            val width = (control.w / 1000f * usableHeight).coerceAtLeast(minTouchPx)
-            val height = (control.h / 1000f * usableHeight).coerceAtLeast(minTouchPx)
-            val maxLeft = (safeLeft + usableWidth - width).coerceAtLeast(safeLeft)
-            val maxTop = (safeTop + usableHeight - height).coerceAtLeast(safeTop)
-            val left = (safeLeft + control.x / 1000f * usableWidth).coerceIn(safeLeft, maxLeft)
-            val top = (safeTop + control.y / 1000f * usableHeight).coerceIn(safeTop, maxTop)
-            ResolvedControl(control, Rect(left, top, left + width, top + height))
+            val visualWidth = control.w * scale
+            val visualHeight = control.h * scale
+            if (visualWidth <= 0f || visualHeight <= 0f) return@mapNotNull null
+            val horizontalMargin = control.x * scale
+            val verticalMargin = control.y * scale
+            val rawLeft = when (control.anchor) {
+                ControlAnchor.TOP_LEFT, ControlAnchor.BOTTOM_LEFT ->
+                    safeLeft + horizontalMargin
+
+                ControlAnchor.TOP_RIGHT, ControlAnchor.BOTTOM_RIGHT ->
+                    safeLeft + usableWidth - horizontalMargin - visualWidth
+            }
+            val rawTop = when (control.anchor) {
+                ControlAnchor.TOP_LEFT, ControlAnchor.TOP_RIGHT ->
+                    safeTop + verticalMargin
+
+                ControlAnchor.BOTTOM_LEFT, ControlAnchor.BOTTOM_RIGHT ->
+                    safeTop + usableHeight - verticalMargin - visualHeight
+            }
+            val maxLeft = (safeLeft + usableWidth - visualWidth).coerceAtLeast(safeLeft)
+            val maxTop = (safeTop + usableHeight - visualHeight).coerceAtLeast(safeTop)
+            val left = rawLeft.coerceIn(safeLeft, maxLeft)
+            val top = rawTop.coerceIn(safeTop, maxTop)
+            val visual = Rect(left, top, left + visualWidth, top + visualHeight)
+
+            // The finger target is centred on the visual so the drawn margins
+            // stay symmetric; it is clamped inside the safe area.
+            val targetWidth = max(visualWidth, minTarget)
+            val targetHeight = max(visualHeight, minTarget)
+            val targetLeft = (visual.center.x - targetWidth / 2f)
+                .coerceIn(safeLeft, (safeLeft + usableWidth - targetWidth).coerceAtLeast(safeLeft))
+            val targetTop = (visual.center.y - targetHeight / 2f)
+                .coerceIn(safeTop, (safeTop + usableHeight - targetHeight).coerceAtLeast(safeTop))
+            ResolvedControl(
+                control = control,
+                bounds = Rect(
+                    targetLeft,
+                    targetTop,
+                    targetLeft + targetWidth,
+                    targetTop + targetHeight,
+                ),
+                visual = visual,
+            )
         }
     }
 
@@ -95,7 +141,7 @@ object ControlLayoutResolver {
         val deadZone = (control.deadZone.coerceIn(0, 90)) / 100f
         val normalized = delta / radius
         val unit = delta / magnitude
-        if (magnitude / radius <= deadZone) return Offset.Zero
+        if (normalized.getDistance() <= deadZone) return Offset.Zero
         val scaled = ((magnitude / radius - deadZone) / (1f - deadZone)).coerceIn(0f, 1f)
         return unit * scaled
     }
@@ -106,21 +152,4 @@ object ControlLayoutResolver {
         left = axes.x < -AXIS_THRESHOLD,
         right = axes.x > AXIS_THRESHOLD,
     )
-
-    /**
-     * Applies swipe acceleration for the look gesture.
-     *
-     * A long, fast swipe produces a larger delta per event than a slow one; a
-     * small speed-dependent boost keeps turning workable without making the
-     * first few pixels jumpy.
-     */
-    fun lookFactor(distancePx: Float, sensitivity: Float, accelerate: Boolean): Float {
-        val base = sensitivity.coerceIn(
-            GameSettings.MIN_SENSITIVITY,
-            GameSettings.MAX_SENSITIVITY,
-        )
-        if (!accelerate) return base
-        val speed = (abs(distancePx) / 24f).coerceIn(0f, 1.5f)
-        return base * (1f + speed * 0.35f)
-    }
 }

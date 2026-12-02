@@ -23,7 +23,7 @@ import org.junit.runner.RunWith
  * This deliberately bypasses the download UI so the graphics stack can be
  * iterated on without a network round trip. The plan mirrors what
  * `launch.plan` produces for Android: desktop LWJGL jars are excluded and the
- * Android FCL/Pojav natives are loaded from the APK's `nativeLibraryDir`.
+ * Android LWJGL natives are loaded from the APK's `nativeLibraryDir`.
  */
 @RunWith(AndroidJUnit4::class)
 class MinecraftSmokeTest {
