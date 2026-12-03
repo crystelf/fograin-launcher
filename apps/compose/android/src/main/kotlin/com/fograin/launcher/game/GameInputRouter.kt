@@ -95,13 +95,16 @@ class GameInputRouter(
                 start = position,
                 last = position,
                 captured = captured,
-                tapEligible = !captured,
             )
             pointers[id] = state
             if (!captured) {
-                // Menu: the finger is the cursor. No relative dragging and no
-                // accumulated offset, so the pointer lands exactly under it.
+                // Menu: the finger is the cursor and the primary button is
+                // held from the first touch. Sliders react to the press and
+                // keep following the finger; buttons activate immediately.
                 sink.cursor(position.x, position.y)
+                if (state.held.mouse.add(GlfwKeys.MOUSE_LEFT)) {
+                    sink.mouse(GlfwKeys.MOUSE_LEFT, true)
+                }
             }
             return
         }
@@ -132,16 +135,24 @@ class GameInputRouter(
             }
 
             Owner.LOOK -> {
-                if (state.tapEligible &&
-                    !state.moved &&
-                    !state.captured &&
-                    !isCursorCaptured()
-                ) {
-                    // Menus: a tap clicks where the finger (and cursor) is.
-                    sink.mouse(GlfwKeys.MOUSE_LEFT, true)
-                    sink.mouse(GlfwKeys.MOUSE_LEFT, false)
+                if (!state.captured) {
+                    // Send the final position before lifting so a release over
+                    // a slider or widget uses the finger's actual location.
+                    sink.cursor(position.x, position.y)
+                    releaseHeld(state.held)
+                    // If the game grabbed the cursor during the drag (e.g. a
+                    // menu item started loading), the synthetic click would
+                    // become an in-game attack; skip it.
+                    if (state.moved && !isCursorCaptured()) {
+                        // A drag that ends on a widget should behave like a
+                        // click there: the press started elsewhere, so the
+                        // game never received a click for that widget.
+                        sink.mouse(GlfwKeys.MOUSE_LEFT, true)
+                        sink.mouse(GlfwKeys.MOUSE_LEFT, false)
+                    }
+                } else {
+                    releaseHeld(state.held)
                 }
-                releaseHeld(state.held)
             }
 
             Owner.SCROLL -> releaseScroll()
@@ -199,9 +210,8 @@ class GameInputRouter(
 
     private fun handleLookMove(state: PointerState, position: Offset, previous: Offset) {
         if (!state.captured) {
-            // Menu: absolute. The cursor is wherever the finger is, so slow
-            // drags never lose sub-pixel movement and the pointer never trails
-            // behind the touch.
+            // Menu: absolute. The cursor is wherever the finger is and the
+            // primary button stays down, so dragging keeps a slider engaged.
             sink.cursor(position.x, position.y)
             if (!state.moved && (position - state.start).getDistance() > touchSlopPx) {
                 state.moved = true
@@ -387,15 +397,16 @@ class GameInputRouter(
 
     private fun beginScroll(id: Long, position: Offset, freePointers: List<PointerState>) {
         freePointers.forEach { existing ->
+            // The first finger may be holding the primary button for a slider
+            // press; scrolling is a different gesture, so lift it first.
+            releaseHeld(existing.held)
             existing.owner = Owner.SCROLL
-            existing.tapEligible = false
         }
         val state = PointerState(
             id = id,
             owner = Owner.SCROLL,
             start = position,
             last = position,
-            tapEligible = false,
         )
         pointers[id] = state
         scrollAccum = 0f
@@ -443,7 +454,6 @@ class GameInputRouter(
         val start: Offset,
         var last: Offset,
         var moved: Boolean = false,
-        var tapEligible: Boolean = false,
         var captured: Boolean = false,
         var exited: Boolean = false,
         var toggleBefore: Boolean = false,

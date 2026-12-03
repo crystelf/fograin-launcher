@@ -109,27 +109,113 @@ class GameInputRouterTest {
     }
 
     @Test
-    fun menuTouchPutsTheCursorUnderTheFinger() {
+    fun menuPressHoldsTheLeftButtonAndFollowsTheFinger() {
         val f = Fixture(captured = false)
         f.router.onDown(1, Offset(800f, 300f))
-        f.router.onMove(1, Offset(900f, 320f))
-        f.router.onUp(1, Offset(900f, 320f))
+        assertEquals(listOf(GlfwKeys.MOUSE_LEFT to true), f.sink.mouse)
 
-        assertEquals(listOf(Offset(800f, 300f), Offset(900f, 320f)), f.sink.cursors)
-        assertTrue(f.sink.mouse.isEmpty(), "a drag must not click")
+        f.router.onMove(1, Offset(900f, 320f))
+        assertEquals(
+            listOf(Offset(800f, 300f), Offset(900f, 320f)),
+            f.sink.cursors,
+        )
+        assertEquals(
+            listOf(GlfwKeys.MOUSE_LEFT to true),
+            f.sink.mouse,
+            "dragging must keep the primary button held",
+        )
+
+        f.router.onUp(1, Offset(940f, 330f))
+        assertEquals(
+            listOf(
+                GlfwKeys.MOUSE_LEFT to true,
+                GlfwKeys.MOUSE_LEFT to false,
+                // A drag that ends on a widget clicks there on release.
+                GlfwKeys.MOUSE_LEFT to true,
+                GlfwKeys.MOUSE_LEFT to false,
+            ),
+            f.sink.mouse,
+        )
+        assertEquals(Offset(940f, 330f), f.sink.cursors.last())
     }
 
     @Test
-    fun menuTapClicksAtTheFinger() {
+    fun menuTapPressesAndReleasesAtTheFinger() {
         val f = Fixture(captured = false)
         val position = Offset(700f, 260f)
         f.router.onDown(1, position)
         f.router.onUp(1, position)
 
-        assertEquals(listOf(Offset(700f, 260f)), f.sink.cursors)
+        assertEquals(listOf(position, position), f.sink.cursors)
         assertEquals(
             listOf(GlfwKeys.MOUSE_LEFT to true, GlfwKeys.MOUSE_LEFT to false),
             f.sink.mouse,
+        )
+    }
+
+    @Test
+    fun menuDragLetsASliderFollowTheFinger() {
+        val f = Fixture(captured = false)
+        val start = Offset(1000f, 600f)
+        f.router.onDown(1, start)
+        f.router.onMove(1, start + Offset(30f, 0f))
+        f.router.onMove(1, start + Offset(90f, 0f))
+        f.router.onUp(1, start + Offset(140f, 0f))
+
+        assertEquals(
+            listOf(
+                GlfwKeys.MOUSE_LEFT to true,
+                GlfwKeys.MOUSE_LEFT to false,
+                GlfwKeys.MOUSE_LEFT to true,
+                GlfwKeys.MOUSE_LEFT to false,
+            ),
+            f.sink.mouse,
+        )
+        assertEquals(start + Offset(140f, 0f), f.sink.cursors.last())
+    }
+
+    @Test
+    fun menuDragClicksAtTheReleasePoint() {
+        val f = Fixture(captured = false)
+        f.router.onDown(1, Offset(300f, 200f))
+        f.router.onMove(1, Offset(800f, 600f))
+        f.router.onUp(1, Offset(820f, 610f))
+
+        assertEquals(Offset(820f, 610f), f.sink.cursors.last())
+        assertEquals(
+            listOf(
+                GlfwKeys.MOUSE_LEFT to true,
+                GlfwKeys.MOUSE_LEFT to false,
+                GlfwKeys.MOUSE_LEFT to true,
+                GlfwKeys.MOUSE_LEFT to false,
+            ),
+            f.sink.mouse,
+        )
+    }
+
+    @Test
+    fun twoFingerScrollLiftsTheMenuPress() {
+        val f = Fixture(captured = false)
+        val first = Offset(1200f, 500f)
+        val second = Offset(1300f, 500f)
+        f.router.onDown(1, first)
+        assertTrue(f.sink.mouse.contains(GlfwKeys.MOUSE_LEFT to true))
+
+        f.router.onDown(2, second)
+        assertEquals(
+            listOf(GlfwKeys.MOUSE_LEFT to true, GlfwKeys.MOUSE_LEFT to false),
+            f.sink.mouse,
+            "scrolling is a different gesture and must not drag a widget",
+        )
+        f.router.onMove(1, first + Offset(0f, -40f))
+        f.router.onMove(2, second + Offset(0f, -80f))
+        f.router.onUp(1, first + Offset(0f, -40f))
+        f.router.onUp(2, second + Offset(0f, -80f))
+        assertTrue(f.sink.scrolls.isNotEmpty())
+        assertEquals(
+            listOf(GlfwKeys.MOUSE_LEFT to true, GlfwKeys.MOUSE_LEFT to false),
+            f.sink.mouse,
+            "the lifted press must not be followed by a click",
         )
     }
 
