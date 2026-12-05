@@ -314,7 +314,7 @@
     <string name="settings_java">Java</string>
     <string name="java_title">Java runtimes</string>
     <string name="java_back">Back to settings</string>
-    <string name="java_unsupported">No official Java runtime can be downloaded on this platform. Install a system JDK; Android game runtimes arrive in a later release.</string>
+    <string name="java_unsupported">No official Java runtime can be downloaded on this platform. Install a system JDK on desktop; Android uses the bundled runtime or runtime packs.</string>
     <string name="java_auto_download">Download missing runtimes</string>
     <string name="java_auto_download_body">Complete the matching Java automatically when installing a loader or launching; when off, only discovered runtimes are used.</string>
     <string name="java_installed_title">Installed</string>
@@ -969,8 +969,15 @@
     <string name="game_process_died">The game process ended unexpectedly. Check the log.</string>
     <string name="game_jvm_failed">Failed to start the Java runtime.</string>
     <string name="android_runtime_title">Android runtime</string>
-    <string name="android_runtime_body">The game runs on an embedded Android OpenJDK runtime; download it before the first launch.</string>
-    <string name="android_runtime_empty">No runtime packs are available.</string>
+    <string name="android_runtime_body">The game uses a bundled Android OpenJDK. Java 21 is required for 1.20.5 and newer; Java 17 works for 1.20.4 and older.</string>
+    <string name="android_runtime_empty">No runtime is available; bundled runtimes are unpacked on first use.</string>
+    <string name="android_runtime_bundled">Bundled</string>
+    <string name="android_runtime_extracting">Unpacks on first use</string>
+    <string name="android_runtime_java_requirements">Versions and Java</string>
+    <string name="android_runtime_req_modern">1.20.5 and newer</string>
+    <string name="android_runtime_req_legacy">1.17 – 1.20.4</string>
+    <string name="android_runtime_req_old">1.16.5 and older</string>
+    <string name="android_runtime_req_java">Java %1$d</string>
     <string name="android_runtime_index_unset">No runtime index URL is configured ([android] pack_index_url).</string>
     <string name="android_runtime_install">Download</string>
     <string name="android_runtime_installing">Downloading…</string>

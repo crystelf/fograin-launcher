@@ -17,7 +17,12 @@ use crate::plan::{InstallStep, LoaderPlan, OutputCheck, ZipCopy};
 pub struct ExecuteOptions<'a> {
     pub root: &'a Path,
     /// Java executable used by Forge processors and the OptiFine patcher.
+    /// On Android this is the `fograin_java` wrapper, not `bin/java`.
     pub java: Option<&'a Path>,
+    /// Runtime home passed to the wrapper as `JAVA_HOME`.
+    pub java_home: Option<&'a Path>,
+    /// App native-library directory that holds the JVM and wrapper libraries.
+    pub native_library_dir: Option<&'a Path>,
 }
 
 /// Runs every step, then verifies declared processor outputs.
@@ -273,6 +278,18 @@ async fn run_java(
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped());
+    if let Some(home) = options.java_home {
+        command
+            .env("JAVA_HOME", home)
+            .env("FOGRAIN_JAVA_HOME", home);
+        let mut paths = vec![home.join("lib"), home.join("lib").join("server")];
+        if let Some(native) = options.native_library_dir {
+            paths.push(native.to_path_buf());
+        }
+        if let Ok(joined) = std::env::join_paths(paths) {
+            command.env("LD_LIBRARY_PATH", joined);
+        }
+    }
     #[cfg(target_os = "windows")]
     {
         // Forge/NeoForge/OptiFine processors run from the GUI launcher; hide
@@ -482,6 +499,8 @@ mod tests {
                 &ExecuteOptions {
                     root: &root,
                     java: None,
+                    java_home: None,
+                    native_library_dir: None,
                 },
                 &cx,
             )

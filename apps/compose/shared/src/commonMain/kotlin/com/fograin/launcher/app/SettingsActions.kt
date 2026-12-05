@@ -216,7 +216,7 @@ class SettingsActions(private val model: AppModel) {
     // Appearance
     // ------------------------------------------------------------------
 
-    /** Android renderer id (`gl4es`, `angle`, `zink`, `virgl`). */
+    /** Android renderer id (`krypton`, `gl4es`, `zink`). */
     fun setAndroidRenderer(renderer: String) {
         if (renderer == model.state.value.settingsWindow.android.renderer) return
         model.setState {

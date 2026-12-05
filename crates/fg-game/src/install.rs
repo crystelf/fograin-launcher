@@ -245,6 +245,8 @@ pub struct Installer {
     context: RuleContext,
     asset_objects_url: String,
     java: Option<PathBuf>,
+    java_home: Option<PathBuf>,
+    java_native_dir: Option<PathBuf>,
 }
 
 impl Installer {
@@ -268,6 +270,8 @@ impl Installer {
             context,
             asset_objects_url: ASSET_OBJECTS_URL.to_string(),
             java: None,
+            java_home: None,
+            java_native_dir: None,
         }
     }
 
@@ -275,6 +279,20 @@ impl Installer {
     #[must_use]
     pub fn with_java(mut self, java: Option<PathBuf>) -> Self {
         self.java = java;
+        self
+    }
+
+    /// Android runtime home used by the `fograin_java` wrapper.
+    #[must_use]
+    pub fn with_java_home(mut self, home: Option<PathBuf>) -> Self {
+        self.java_home = home;
+        self
+    }
+
+    /// App native directory that holds `libjvm` dependencies on Android.
+    #[must_use]
+    pub fn with_java_native_dir(mut self, directory: Option<PathBuf>) -> Self {
+        self.java_native_dir = directory;
         self
     }
 
@@ -583,17 +601,25 @@ impl Installer {
             let weight = weight_for(loader.total_bytes()).saturating_add(loader.steps.len() as u32);
             let root = self.layout.root().to_path_buf();
             let java = self.java.clone();
+            let java_home = self.java_home.clone();
+            let java_native_dir = self.java_native_dir.clone();
             let node = builder.task("install.loader", weight.max(1), move |cx| async move {
                 fg_loader::execute(
                     &loader,
                     &LoaderExecuteOptions {
                         root: &root,
                         java: java.as_deref(),
+                        java_home: java_home.as_deref(),
+                        native_library_dir: java_native_dir.as_deref(),
                     },
                     &cx,
                 )
                 .await
             });
+            // Processors read the installer and its classpath from disk. All
+            // downloads (including the loader artifacts in `deps`) must finish
+            // first or a fast install starts a processor before its jar exists.
+            builder.after(node, &deps);
             deps.push(node);
         }
 

@@ -136,6 +136,134 @@ static int g_surface_height = 16;
 static ANativeWindow *g_native_window = NULL;
 static int g_native_width = 0;
 static int g_native_height = 0;
+
+// EGL is loaded at runtime so the Zink build can use Mesa's `libEGL_mesa.so`
+// while Krypton/GL4ES keep the system `libEGL.so`. Linking EGL would bake the
+// system library into the process and make a second EGL implementation
+// impossible.
+// The NDK's EGL headers do not publish the `PFNEGL*PROC` typedefs, so the
+// signatures are declared here. They are the EGL 1.5 entry points used below.
+typedef EGLDisplay (*FnEglGetDisplay)(EGLNativeDisplayType);
+typedef EGLBoolean (*FnEglInitialize)(EGLDisplay, EGLint *, EGLint *);
+typedef EGLBoolean (*FnEglChooseConfig)(EGLDisplay, const EGLint *, EGLConfig *,
+                                        EGLint, EGLint *);
+typedef EGLSurface (*FnEglCreateWindowSurface)(EGLDisplay, EGLConfig,
+                                               EGLNativeWindowType,
+                                               const EGLint *);
+typedef EGLSurface (*FnEglCreatePbufferSurface)(EGLDisplay, EGLConfig,
+                                                const EGLint *);
+typedef EGLContext (*FnEglCreateContext)(EGLDisplay, EGLConfig, EGLContext,
+                                         const EGLint *);
+typedef EGLBoolean (*FnEglMakeCurrent)(EGLDisplay, EGLSurface, EGLSurface,
+                                       EGLContext);
+typedef EGLBoolean (*FnEglDestroyContext)(EGLDisplay, EGLContext);
+typedef EGLBoolean (*FnEglDestroySurface)(EGLDisplay, EGLSurface);
+typedef EGLBoolean (*FnEglSwapBuffers)(EGLDisplay, EGLSurface);
+typedef EGLBoolean (*FnEglSwapInterval)(EGLDisplay, EGLint);
+typedef EGLBoolean (*FnEglTerminate)(EGLDisplay);
+typedef EGLint (*FnEglGetError)(void);
+typedef EGLBoolean (*FnEglBindAPI)(EGLenum);
+typedef __eglMustCastToProperFunctionPointerType (*FnEglGetProcAddress)(
+    const char *);
+
+typedef struct {
+    FnEglGetDisplay getDisplay;
+    FnEglInitialize initialize;
+    FnEglChooseConfig chooseConfig;
+    FnEglCreateWindowSurface createWindowSurface;
+    FnEglCreatePbufferSurface createPbufferSurface;
+    FnEglCreateContext createContext;
+    FnEglMakeCurrent makeCurrent;
+    FnEglDestroyContext destroyContext;
+    FnEglDestroySurface destroySurface;
+    FnEglSwapBuffers swapBuffers;
+    FnEglSwapInterval swapInterval;
+    FnEglTerminate terminate;
+    FnEglGetError getError;
+    FnEglBindAPI bindAPI;
+    FnEglGetProcAddress getProcAddress;
+} EglApi;
+
+static EglApi g_egl;
+static void *g_egl_handle = NULL;
+static int g_egl_loaded = 0;
+static int g_zink = 0;
+static int g_context_major = 3;
+static int g_context_minor = 2;
+
+#ifndef EGL_OPENGL_BIT
+#define EGL_OPENGL_BIT 0x0008
+#endif
+#ifndef EGL_CONTEXT_MAJOR_VERSION
+#define EGL_CONTEXT_MAJOR_VERSION 0x3098
+#endif
+#ifndef EGL_CONTEXT_MINOR_VERSION
+#define EGL_CONTEXT_MINOR_VERSION 0x30FB
+#endif
+#ifndef EGL_CONTEXT_OPENGL_PROFILE_MASK
+#define EGL_CONTEXT_OPENGL_PROFILE_MASK 0x30FD
+#endif
+#ifndef EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT
+#define EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT 0x00000001
+#endif
+
+#define EGL_LOAD(field, name)                                                     \
+    do {                                                                          \
+        *(void **)(&g_egl.field) = dlsym(g_egl_handle, name);                     \
+        if (g_egl.field == NULL) {                                                \
+            fograin_log(ANDROID_LOG_ERROR, "EGL symbol %s missing: %s", name,     \
+                        dlerror());                                               \
+            return 0;                                                             \
+        }                                                                         \
+    } while (0)
+
+static int load_egl(void) {
+    if (g_egl_loaded) {
+        return 1;
+    }
+    const char *path = getenv("FOGRAIN_EGL_LIB");
+    if (path == NULL || path[0] == '\0') {
+        path = "libEGL.so";
+    }
+    g_egl_handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (g_egl_handle == NULL) {
+        fograin_log(ANDROID_LOG_ERROR, "dlopen(%s) failed: %s", path, dlerror());
+        return 0;
+    }
+    EGL_LOAD(getDisplay, "eglGetDisplay");
+    EGL_LOAD(initialize, "eglInitialize");
+    EGL_LOAD(chooseConfig, "eglChooseConfig");
+    EGL_LOAD(createWindowSurface, "eglCreateWindowSurface");
+    EGL_LOAD(createPbufferSurface, "eglCreatePbufferSurface");
+    EGL_LOAD(createContext, "eglCreateContext");
+    EGL_LOAD(makeCurrent, "eglMakeCurrent");
+    EGL_LOAD(destroyContext, "eglDestroyContext");
+    EGL_LOAD(destroySurface, "eglDestroySurface");
+    EGL_LOAD(swapBuffers, "eglSwapBuffers");
+    EGL_LOAD(swapInterval, "eglSwapInterval");
+    EGL_LOAD(terminate, "eglTerminate");
+    EGL_LOAD(getError, "eglGetError");
+    EGL_LOAD(bindAPI, "eglBindAPI");
+    EGL_LOAD(getProcAddress, "eglGetProcAddress");
+    g_egl_loaded = 1;
+    fograin_log(ANDROID_LOG_INFO, "EGL loaded from %s", path);
+    return 1;
+}
+
+/// GL entry point lookup that works for both linked GL4ES/Krypton and Mesa.
+static const char *gl_string(GLenum name) {
+    PFNGLGETSTRINGPROC get_string = NULL;
+    if (g_egl_loaded) {
+        get_string = (PFNGLGETSTRINGPROC)g_egl.getProcAddress("glGetString");
+    }
+    if (get_string == NULL) {
+        get_string = (PFNGLGETSTRINGPROC)dlsym(RTLD_DEFAULT, "glGetString");
+    }
+    if (get_string == NULL) {
+        return NULL;
+    }
+    return (const char *)get_string(name);
+}
 /// Set once a `TextureView` surface was published. A window-backed EGL display
 /// never falls back to a pbuffer: losing the surface must not silently render
 /// into an offscreen buffer.
@@ -254,21 +382,21 @@ static int bind_window_surface(ANativeWindow *window, int width, int height) {
         g_config == NULL || g_context == EGL_NO_CONTEXT) {
         return 0;
     }
-    eglMakeCurrent(g_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    g_egl.makeCurrent(g_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     if (g_surface != EGL_NO_SURFACE) {
-        eglDestroySurface(g_display, g_surface);
+        g_egl.destroySurface(g_display, g_surface);
         g_surface = EGL_NO_SURFACE;
     }
-    EGLSurface surface = eglCreateWindowSurface(g_display, g_config, window, NULL);
+    EGLSurface surface = g_egl.createWindowSurface(g_display, g_config, window, NULL);
     if (surface == EGL_NO_SURFACE) {
         fograin_log(ANDROID_LOG_ERROR, "surface rebind failed: 0x%x",
-                    eglGetError());
+                    g_egl.getError());
         return 0;
     }
-    if (!eglMakeCurrent(g_display, surface, surface, g_context)) {
+    if (!g_egl.makeCurrent(g_display, surface, surface, g_context)) {
         fograin_log(ANDROID_LOG_ERROR, "surface rebind makeCurrent failed: 0x%x",
-                    eglGetError());
-        eglDestroySurface(g_display, surface);
+                    g_egl.getError());
+        g_egl.destroySurface(g_display, surface);
         return 0;
     }
     g_surface = surface;
@@ -307,107 +435,173 @@ static int ensure_egl(int width, int height) {
             return bind_window_surface(g_native_window, width, height);
         }
         if (g_surface_width != width || g_surface_height != height) {
-            eglMakeCurrent(g_display, EGL_NO_SURFACE, EGL_NO_SURFACE,
+            g_egl.makeCurrent(g_display, EGL_NO_SURFACE, EGL_NO_SURFACE,
                            EGL_NO_CONTEXT);
-            eglDestroySurface(g_display, g_surface);
+            g_egl.destroySurface(g_display, g_surface);
             const EGLint attributes[] = {
                 EGL_WIDTH, width,
                 EGL_HEIGHT, height,
                 EGL_NONE,
             };
-            g_surface = eglCreatePbufferSurface(g_display, g_config, attributes);
+            g_surface = g_egl.createPbufferSurface(g_display, g_config, attributes);
             g_surface_width = width;
             g_surface_height = height;
             if (g_surface == EGL_NO_SURFACE) {
                 fograin_log(ANDROID_LOG_ERROR, "pbuffer resize failed: 0x%x",
-                            eglGetError());
+                            g_egl.getError());
                 g_egl_ready = 0;
                 return 0;
             }
         }
         return 1;
     }
-    g_display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if (g_display == EGL_NO_DISPLAY || !eglInitialize(g_display, NULL, NULL)) {
-        fograin_log(ANDROID_LOG_ERROR, "eglInitialize failed: 0x%x", eglGetError());
+    if (!load_egl()) {
+        return 0;
+    }
+    const char *renderer_env = getenv("FOGRAIN_RENDERER");
+    g_zink = renderer_env != NULL && strcmp(renderer_env, "zink") == 0;
+    if (g_zink && !g_egl.bindAPI(EGL_OPENGL_API)) {
+        fograin_log(ANDROID_LOG_ERROR, "eglBindAPI(OpenGL) failed: 0x%x",
+                    g_egl.getError());
+        return 0;
+    }
+    g_display = g_egl.getDisplay(EGL_DEFAULT_DISPLAY);
+    if (g_display == EGL_NO_DISPLAY || !g_egl.initialize(g_display, NULL, NULL)) {
+        fograin_log(ANDROID_LOG_ERROR, "eglInitialize failed: 0x%x", g_egl.getError());
         return 0;
     }
     const EGLint surface_type =
         g_window_backed ? EGL_WINDOW_BIT : EGL_PBUFFER_BIT;
-    const EGLint config_attributes_es3[] = {
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
-        EGL_SURFACE_TYPE, surface_type,
-        EGL_RED_SIZE, 8,
-        EGL_GREEN_SIZE, 8,
-        EGL_BLUE_SIZE, 8,
-        EGL_ALPHA_SIZE, 8,
-        EGL_DEPTH_SIZE, 24,
-        EGL_STENCIL_SIZE, 8,
-        EGL_NONE,
-    };
-    const EGLint config_attributes_es2[] = {
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-        EGL_SURFACE_TYPE, surface_type,
-        EGL_RED_SIZE, 8,
-        EGL_GREEN_SIZE, 8,
-        EGL_BLUE_SIZE, 8,
-        EGL_ALPHA_SIZE, 8,
-        EGL_DEPTH_SIZE, 24,
-        EGL_STENCIL_SIZE, 8,
-        EGL_NONE,
-    };
     EGLint count = 0;
-    if (!eglChooseConfig(g_display, config_attributes_es3, &g_config, 1, &count) ||
-        count == 0) {
-        fograin_log(ANDROID_LOG_WARN, "no ES3 config, falling back to ES2");
-        if (!eglChooseConfig(g_display, config_attributes_es2, &g_config, 1,
-                             &count) ||
+    if (g_zink) {
+        // Zink exposes desktop OpenGL, not GLES. Ask Mesa for an OpenGL
+        // config; falling back to an ES config here would only produce a
+        // context Minecraft cannot use.
+        const EGLint config_attributes_gl[] = {
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
+            EGL_SURFACE_TYPE, surface_type,
+            EGL_RED_SIZE, 8,
+            EGL_GREEN_SIZE, 8,
+            EGL_BLUE_SIZE, 8,
+            EGL_ALPHA_SIZE, 8,
+            EGL_DEPTH_SIZE, 24,
+            EGL_STENCIL_SIZE, 8,
+            EGL_NONE,
+        };
+        if (!g_egl.chooseConfig(g_display, config_attributes_gl, &g_config, 1,
+                                &count) ||
             count == 0) {
-            fograin_log(ANDROID_LOG_ERROR, "eglChooseConfig failed: 0x%x",
-                        eglGetError());
+            fograin_log(ANDROID_LOG_ERROR,
+                        "no OpenGL config for Zink: 0x%x", g_egl.getError());
             return 0;
+        }
+    } else {
+        const EGLint config_attributes_es3[] = {
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
+            EGL_SURFACE_TYPE, surface_type,
+            EGL_RED_SIZE, 8,
+            EGL_GREEN_SIZE, 8,
+            EGL_BLUE_SIZE, 8,
+            EGL_ALPHA_SIZE, 8,
+            EGL_DEPTH_SIZE, 24,
+            EGL_STENCIL_SIZE, 8,
+            EGL_NONE,
+        };
+        const EGLint config_attributes_es2[] = {
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+            EGL_SURFACE_TYPE, surface_type,
+            EGL_RED_SIZE, 8,
+            EGL_GREEN_SIZE, 8,
+            EGL_BLUE_SIZE, 8,
+            EGL_ALPHA_SIZE, 8,
+            EGL_DEPTH_SIZE, 24,
+            EGL_STENCIL_SIZE, 8,
+            EGL_NONE,
+        };
+        if (!g_egl.chooseConfig(g_display, config_attributes_es3, &g_config, 1,
+                                &count) ||
+            count == 0) {
+            fograin_log(ANDROID_LOG_WARN, "no ES3 config, falling back to ES2");
+            if (!g_egl.chooseConfig(g_display, config_attributes_es2, &g_config, 1,
+                                    &count) ||
+                count == 0) {
+                fograin_log(ANDROID_LOG_ERROR, "eglChooseConfig failed: 0x%x",
+                            g_egl.getError());
+                return 0;
+            }
         }
     }
     if (g_native_window != NULL) {
-        g_surface = eglCreateWindowSurface(g_display, g_config, g_native_window,
-                                           NULL);
+        g_surface = g_egl.createWindowSurface(g_display, g_config,
+                                              g_native_window, NULL);
     } else if (!g_window_backed) {
         const EGLint surface_attributes[] = {
             EGL_WIDTH, width,
             EGL_HEIGHT, height,
             EGL_NONE,
         };
-        g_surface =
-            eglCreatePbufferSurface(g_display, g_config, surface_attributes);
+        g_surface = g_egl.createPbufferSurface(g_display, g_config,
+                                               surface_attributes);
     }
     // A window-backed display may legitimately have no surface yet (the
     // TextureView was destroyed before the first poll). The context is still
     // created so the game can finish booting; the surface is bound when the
     // ART side publishes the next window.
-    const EGLint context_attributes_es3[] = {
-        EGL_CONTEXT_CLIENT_VERSION, 3,
-        EGL_NONE,
-    };
-    const EGLint context_attributes_es2[] = {
-        EGL_CONTEXT_CLIENT_VERSION, 2,
-        EGL_NONE,
-    };
-    // MC 1.20.1 shaders use `in`/`out` (GLSL 150). GL4ES can only translate
-    // them on a GLES3 context; an ES2 context rejects the generated source.
-    g_context = eglCreateContext(g_display, g_config, EGL_NO_CONTEXT,
-                                 context_attributes_es3);
-    if (g_context == EGL_NO_CONTEXT) {
-        fograin_log(ANDROID_LOG_WARN, "ES3 context failed (0x%x), using ES2",
-                    eglGetError());
-        g_context = eglCreateContext(g_display, g_config, EGL_NO_CONTEXT,
-                                     context_attributes_es2);
+    if (g_zink) {
+        // Minecraft 1.20 needs core 3.2; Mesa/Zink can expose up to 4.6. Try
+        // the highest first and step down so older Mesa builds still work.
+        static const EGLint versions[][2] = {
+            {4, 6}, {4, 5}, {4, 3}, {4, 2}, {4, 1}, {4, 0}, {3, 3}, {3, 2},
+        };
+        for (size_t index = 0; index < sizeof(versions) / sizeof(versions[0]);
+             index++) {
+            const EGLint attributes[] = {
+                EGL_CONTEXT_MAJOR_VERSION, versions[index][0],
+                EGL_CONTEXT_MINOR_VERSION, versions[index][1],
+                EGL_CONTEXT_OPENGL_PROFILE_MASK,
+                EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
+                EGL_NONE,
+            };
+            g_context = g_egl.createContext(g_display, g_config, EGL_NO_CONTEXT,
+                                            attributes);
+            if (g_context != EGL_NO_CONTEXT) {
+                g_context_major = versions[index][0];
+                g_context_minor = versions[index][1];
+                fograin_log(ANDROID_LOG_INFO, "EGL context: OpenGL %d.%d core",
+                            g_context_major, g_context_minor);
+                break;
+            }
+        }
     } else {
-        fograin_log(ANDROID_LOG_INFO, "EGL context: OpenGL ES 3");
+        const EGLint context_attributes_es3[] = {
+            EGL_CONTEXT_CLIENT_VERSION, 3,
+            EGL_NONE,
+        };
+        const EGLint context_attributes_es2[] = {
+            EGL_CONTEXT_CLIENT_VERSION, 2,
+            EGL_NONE,
+        };
+        // MC 1.20.1 shaders use `in`/`out` (GLSL 150). GL4ES can only translate
+        // them on a GLES3 context; an ES2 context rejects the generated source.
+        g_context = g_egl.createContext(g_display, g_config, EGL_NO_CONTEXT,
+                                        context_attributes_es3);
+        if (g_context == EGL_NO_CONTEXT) {
+            fograin_log(ANDROID_LOG_WARN, "ES3 context failed (0x%x), using ES2",
+                        g_egl.getError());
+            g_context = g_egl.createContext(g_display, g_config, EGL_NO_CONTEXT,
+                                            context_attributes_es2);
+            g_context_major = 2;
+            g_context_minor = 0;
+        } else {
+            g_context_major = 3;
+            g_context_minor = 2;
+            fograin_log(ANDROID_LOG_INFO, "EGL context: OpenGL ES 3");
+        }
     }
     if ((!g_window_backed && g_surface == EGL_NO_SURFACE) ||
         g_context == EGL_NO_CONTEXT) {
         fograin_log(ANDROID_LOG_ERROR, "EGL surface/context creation failed: 0x%x",
-                    eglGetError());
+                    g_egl.getError());
         return 0;
     }
     g_surface_width = width;
@@ -429,14 +623,14 @@ GLFWAPI int glfwInit(void) {
 
 GLFWAPI void glfwTerminate(void) {
     if (g_display != EGL_NO_DISPLAY) {
-        eglMakeCurrent(g_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        g_egl.makeCurrent(g_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         if (g_context != EGL_NO_CONTEXT) {
-            eglDestroyContext(g_display, g_context);
+            g_egl.destroyContext(g_display, g_context);
         }
         if (g_surface != EGL_NO_SURFACE) {
-            eglDestroySurface(g_display, g_surface);
+            g_egl.destroySurface(g_display, g_surface);
         }
-        eglTerminate(g_display);
+        g_egl.terminate(g_display);
     }
     if (g_native_window != NULL) {
         ANativeWindow_release(g_native_window);
@@ -608,7 +802,7 @@ GLFWAPI void glfwSetWindowSize(GLFWwindow *window, int width, int height) {
         window->height = height;
         fograin_input_set_window_size(width, height);
         if (window == g_current && ensure_egl(width, height)) {
-            eglMakeCurrent(g_display, g_surface, g_surface, g_context);
+            g_egl.makeCurrent(g_display, g_surface, g_surface, g_context);
         }
     }
 }
@@ -734,9 +928,9 @@ GLFWAPI int glfwGetWindowAttrib(GLFWwindow *window, int attribute) {
         case GLFW_CLIENT_API:
             return GLFW_OPENGL_ES_API;
         case GLFW_CONTEXT_VERSION_MAJOR:
-            return 3;
+            return g_context_major;
         case GLFW_CONTEXT_VERSION_MINOR:
-            return 2;
+            return g_context_minor;
         case GLFW_OPENGL_PROFILE:
         case GLFW_CONTEXT_ROBUSTNESS:
         case GLFW_CONTEXT_RELEASE_BEHAVIOR:
@@ -772,15 +966,15 @@ GLFWAPI void glfwMakeContextCurrent(GLFWwindow *window) {
                     window == NULL ? 16 : window->height)) {
         return;
     }
-    if (eglMakeCurrent(g_display, g_surface, g_surface, g_context) != EGL_TRUE) {
-        fograin_log(ANDROID_LOG_ERROR, "eglMakeCurrent failed: 0x%x", eglGetError());
+    if (g_egl.makeCurrent(g_display, g_surface, g_surface, g_context) != EGL_TRUE) {
+        fograin_log(ANDROID_LOG_ERROR, "eglMakeCurrent failed: 0x%x", g_egl.getError());
         return;
     }
     g_current = window;
     fograin_log(ANDROID_LOG_INFO, "GLES_VERSION=%s",
-                (const char *)glGetString(GL_VERSION));
+                gl_string(GL_VERSION));
     fograin_log(ANDROID_LOG_INFO, "GLES_GLSL=%s",
-                (const char *)glGetString(GL_SHADING_LANGUAGE_VERSION));
+                gl_string(GL_SHADING_LANGUAGE_VERSION));
     install_gl4es_size_callback();
 }
 
@@ -791,14 +985,14 @@ GLFWAPI GLFWwindow *glfwGetCurrentContext(void) {
 GLFWAPI void glfwSwapBuffers(GLFWwindow *window) {
     (void)window;
     if (g_surface != EGL_NO_SURFACE) {
-        eglSwapBuffers(g_display, g_surface);
+        g_egl.swapBuffers(g_display, g_surface);
         fograin_frame_tick();
     }
 }
 
 GLFWAPI void glfwSwapInterval(int interval) {
     if (g_display != EGL_NO_DISPLAY) {
-        eglSwapInterval(g_display, interval);
+        g_egl.swapInterval(g_display, interval);
     }
 }
 
@@ -926,9 +1120,9 @@ static void apply_published_surface(ANativeWindow *window, int width,
         return;
     }
     if (window == NULL) {
-        eglMakeCurrent(g_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        g_egl.makeCurrent(g_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         if (g_surface != EGL_NO_SURFACE) {
-            eglDestroySurface(g_display, g_surface);
+            g_egl.destroySurface(g_display, g_surface);
             g_surface = EGL_NO_SURFACE;
         }
         if (g_native_window != NULL) {
@@ -1422,15 +1616,22 @@ static void gl4es_get_main_fb_size(int *width, int *height) {
 /// therefore cannot resolve. GL4ES is loaded by `GL.createCapabilities` after
 /// the context is made current, so installing here is early enough.
 static void install_gl4es_size_callback(void) {
-    if (g_gl4es_size_installed) {
+    if (g_gl4es_size_installed || g_zink) {
         return;
     }
-    // Prefer the classic GL4ES this build's shader patches target. Loading
-    // NG GL4ES first would let its constructor install its own EGL state and
-    // leave the classic library without a current context.
-    void *handle = dlopen("libgl4es.so", RTLD_NOW | RTLD_GLOBAL);
+    // Load the library the plan selected. Loading the other GL wrapper first
+    // puts its `glGetString`/GL symbols in the global namespace, and LWJGL
+    // then reports (or dispatches to) the wrong renderer.
+    const char *renderer = getenv("FOGRAIN_RENDERER");
+    const int krypton = renderer != NULL && strcmp(renderer, "krypton") == 0;
+    // Keep the GL wrapper out of the global symbol table: `:game` also runs
+    // Compose/HWUI, and a global `glGetString`/`glClear` would interpose the
+    // system GLES calls made by the Android UI on hwuiTask.
+    void *handle = dlopen(krypton ? "libng_gl4es.so" : "libgl4es.so",
+                          RTLD_NOW | RTLD_LOCAL);
     if (handle == NULL) {
-        handle = dlopen("libng_gl4es.so", RTLD_NOW | RTLD_GLOBAL);
+        handle = dlopen(krypton ? "libgl4es.so" : "libng_gl4es.so",
+                        RTLD_NOW | RTLD_LOCAL);
     }
     if (handle == NULL) {
         return;

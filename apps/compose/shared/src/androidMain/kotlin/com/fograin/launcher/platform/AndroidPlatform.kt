@@ -39,6 +39,8 @@ object AndroidPlatform {
     @Volatile
     private var currentActivity: Context? = null
 
+    fun applicationContext(): Context? = appContext
+
     fun install(context: Context) {
         appContext = context.applicationContext
         // Keep the Activity too: the platform locale must be applied to the

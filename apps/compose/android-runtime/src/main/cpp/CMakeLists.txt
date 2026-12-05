@@ -76,3 +76,15 @@ target_link_options(glfw PRIVATE
     -Wl,--no-undefined
     -Wl,-z,max-page-size=16384
 )
+
+# Mesa/Zink exposes desktop GL through EGL. LWJGL still expects a GLX-style
+# `glXGetProcAddress`, so this tiny library forwards the lookup to EGL. It is
+# only referenced by the Zink launch plan.
+add_library(fograin_glshim SHARED
+    graphics/glshim.c
+)
+target_link_libraries(fograin_glshim dl log)
+target_link_options(fograin_glshim PRIVATE
+    -Wl,--no-undefined
+    -Wl,-z,max-page-size=16384
+)

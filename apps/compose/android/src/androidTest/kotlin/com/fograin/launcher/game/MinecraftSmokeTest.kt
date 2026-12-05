@@ -37,7 +37,7 @@ class MinecraftSmokeTest {
         val clientJar = File(shared, "versions/1.20.1/1.20.1.jar")
         val instanceDir = File(external, "instances/m2")
         val assets = File(shared, "assets")
-        val pack = File(context.filesDir, "runtimes/jre17")
+        val pack = File(context.filesDir, "runtimes/jre21")
         assumeTrue("Minecraft 1.20.1 is not staged", clientJar.isFile)
         assumeTrue("runtime pack is not installed", File(pack, "lib/server/libjvm.so").isFile)
 
@@ -73,7 +73,7 @@ class MinecraftSmokeTest {
             "--add-opens=jdk.unsupported/sun.misc=ALL-UNNAMED",
             "-Djava.library.path=$nativeDir",
             "-Dorg.lwjgl.librarypath=$nativeDir",
-            "-Dorg.lwjgl.opengl.libname=libgl4es.so",
+            "-Dorg.lwjgl.opengl.libname=libng_gl4es.so",
             "-Dorg.lwjgl.openal.libname=libopenal.so",
             "-Dorg.lwjgl.system.DisableFunctionChecks=true",
             "-Dorg.lwjgl.opengl.maxVersion=2.1",
@@ -115,7 +115,7 @@ class MinecraftSmokeTest {
             assetsDir = assets.absolutePath,
             gameDir = instanceDir.absolutePath,
             logFile = logFile.absolutePath,
-            renderer = "gl4es",
+            renderer = "krypton",
         )
         val planFile = File(context.filesDir, "m2-plan.json").apply {
             writeText(Json.encodeToString(CoreLaunchPlanResponse(plan = plan)))

@@ -45,13 +45,21 @@ command -v jar >/dev/null || { echo "JDK 17+ (jar) is required" >&2; exit 1; }
 
 mkdir -p "$LIBS" "$JNI_LIBS/$ABI" "$ASSETS"
 APK="$LIBS/FCL-$FCL_VERSION-$ABI.apk"
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
 if [[ ! -f "$APK" ]]; then
   echo "==> downloading FCL $FCL_VERSION ($ABI)"
   curl -fL --retry 3 -o "$APK.part" \
     "$PROXY/FCL-Team/FoldCraftLauncher/releases/download/$FCL_VERSION/FCL-release-$FCL_VERSION-$ABI.apk"
   mv "$APK.part" "$APK"
 fi
-actual="$(shasum -a 256 "$APK" | awk '{print $1}')"
+actual="$(sha256_file "$APK")"
 [[ "$actual" == "$SHA" ]] || { echo "FCL APK SHA-256 mismatch: $actual" >&2; exit 1; }
 
 echo "==> extracting LWJGL natives"

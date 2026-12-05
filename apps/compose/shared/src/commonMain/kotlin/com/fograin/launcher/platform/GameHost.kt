@@ -48,7 +48,7 @@ interface GameHost {
 data class GameCapabilities(
     /** The JVM runs inside the app process instead of as a child process. */
     val embeddedRuntime: Boolean = false,
-    /** The user can pick a renderer (GL4ES/ANGLE/Zink/VirGL). */
+    /** The user can pick a renderer (Krypton/GL4ES/Zink). */
     val rendererSelection: Boolean = false,
     /** Touch controls and the in-game overlay exist. */
     val touchControls: Boolean = false,

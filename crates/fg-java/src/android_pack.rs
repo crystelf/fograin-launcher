@@ -143,7 +143,11 @@ pub struct AndroidPackMarker {
     pub major: u32,
     pub arch: JavaArch,
     pub version: String,
+    /// Empty for a runtime bundled in the APK (no download URL).
+    #[serde(default)]
     pub url: String,
+    /// Empty for a runtime bundled in the APK; only index installs pin one.
+    #[serde(default)]
     pub sha256: String,
     /// Relative runtime home; empty means the runtime directory itself.
     #[serde(default)]

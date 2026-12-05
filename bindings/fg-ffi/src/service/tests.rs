@@ -336,6 +336,8 @@ fn loader_selection_is_validated_and_inherited() {
         instance_name: None,
         loader_kind: "bogus".into(),
         loader_version: None,
+        java_home: None,
+        java_launcher: None,
     };
     let error = resolve_loader_selection(&request, None).expect_err("bad kind");
     assert_eq!(error.message_key, "error.loader.unknown_kind");
@@ -346,6 +348,8 @@ fn loader_selection_is_validated_and_inherited() {
         instance_name: None,
         loader_kind: String::new(),
         loader_version: None,
+        java_home: None,
+        java_launcher: None,
     };
     let directory = tempfile::tempdir().expect("tempdir");
     let layout = Layout::new(directory.path());
@@ -1059,11 +1063,11 @@ fn android_settings_round_trip_and_clamp() {
         let updated = service
             .rpc(
                 "settings.set",
-                json!({ "android": { "renderer": "ANGLE", "resolutionScale": 4.0, "showFps": true } }),
+                json!({ "android": { "renderer": "ZINK", "resolutionScale": 4.0, "showFps": true } }),
             )
             .await
             .expect("set");
-        assert_eq!(updated["settings"]["android"]["renderer"], json!("angle"));
+        assert_eq!(updated["settings"]["android"]["renderer"], json!("zink"));
         assert_eq!(
             updated["settings"]["android"]["resolutionScale"],
             json!(1.0)
@@ -1071,7 +1075,7 @@ fn android_settings_round_trip_and_clamp() {
         assert_eq!(updated["settings"]["android"]["showFps"], json!(true));
 
         let read = service.rpc("settings.get", json!({})).await.expect("get");
-        assert_eq!(read["android"]["renderer"], json!("angle"));
+        assert_eq!(read["android"]["renderer"], json!("zink"));
     });
 }
 

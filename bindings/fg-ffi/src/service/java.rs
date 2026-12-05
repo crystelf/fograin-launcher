@@ -177,7 +177,7 @@ impl Service {
         let config = self.config()?;
         let manager = self.android_pack_manager()?;
         let installed = manager.installed();
-        let index_url = config.android.pack_index_url.trim().to_string();
+        let index_url = effective_pack_index(&config);
         let mut index_error = None;
         let mut available = Vec::new();
         if index_url.is_empty() {
@@ -202,7 +202,7 @@ impl Service {
             "available": available,
             "installed": installed
                 .iter()
-                .map(android_pack_marker_row)
+                .map(|marker| android_pack_marker_row(marker, self.layout.root()))
                 .collect::<Vec<_>>(),
             "indexError": index_error,
             "supported": fg_core::Platform::detect() == fg_core::Platform::Android,
@@ -225,8 +225,8 @@ impl Service {
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .unwrap_or(config.android.pack_index_url.trim())
-            .to_string();
+            .map(str::to_string)
+            .unwrap_or_else(|| effective_pack_index(&config));
         let manager = Arc::new(self.android_pack_manager()?);
         let index = manager.index(&index_url).await?;
         let pack = index
@@ -406,6 +406,17 @@ impl Service {
     }
 }
 
+/// Android falls back to the index published with the release. Desktop builds
+/// keep the literal config value so the offline service tests still exercise
+/// the "index unset" path.
+fn effective_pack_index(config: &fg_core::LauncherConfig) -> String {
+    if cfg!(target_os = "android") && config.android.pack_index_url.trim().is_empty() {
+        fg_core::DEFAULT_ANDROID_PACK_INDEX.to_string()
+    } else {
+        config.android.pack_index_url.trim().to_string()
+    }
+}
+
 fn android_pack_row(
     pack: &fg_java::AndroidPack,
     installed: &[fg_java::AndroidPackMarker],
@@ -424,13 +435,15 @@ fn android_pack_row(
     })
 }
 
-fn android_pack_marker_row(marker: &fg_java::AndroidPackMarker) -> Value {
+fn android_pack_marker_row(marker: &fg_java::AndroidPackMarker, root: &std::path::Path) -> Value {
     json!({
         "id": marker.id,
         "major": marker.major,
         "arch": marker.arch.to_string(),
         "version": marker.version,
         "home": marker.home,
+        "path": marker.home_dir(root).display().to_string(),
+        "bundled": false,
         "installedAtMs": marker.installed_at_ms,
         "sizeBytes": marker.size_bytes,
         "license": marker.license,

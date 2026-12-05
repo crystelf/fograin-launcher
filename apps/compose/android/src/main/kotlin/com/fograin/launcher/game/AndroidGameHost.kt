@@ -98,13 +98,27 @@ class AndroidGameHost(
         // attributed to this new one; `recoverPendingResult` runs on resume.
         File(context.filesDir, RESULT_FILE).delete()
         seedGameClasspath()
-        val bundledRuntime = withContext(Dispatchers.IO) { BundledRuntime.ensure(context) }
+        val bundledRuntimes = withContext(Dispatchers.IO) { BundledRuntime.ensureAll(context) }
         // The launcher owns the `[android]` config; the `:game` process has no
         // CoreClient, so the effective defaults travel with the plan and seed
         // the in-game settings store on first launch.
         val launcherSettings = runCatching {
             core.rpc("settings.get").decode<CoreLauncherSettings>()
         }.onFailure { Log.w(TAG, "settings.get failed; using defaults", it) }.getOrNull()
+        val renderer = request.renderer
+            ?: launcherSettings?.android?.renderer
+            ?: "krypton"
+        if (renderer == "zink" && !supportsZink()) {
+            // Mesa's EGL links against private platform libraries that are
+            // only reachable through Turnip's namespace hook on Adreno. On
+            // other GPUs a failure here kills the HWUI thread, so stop before
+            // the game process starts.
+            throw CoreException(
+                "unsupported",
+                "error.game.zink_unsupported",
+                "Vulkan/Zink needs an Adreno GPU with a system Vulkan loader",
+            )
+        }
         mutableSessions.value = GameSessionState.Preparing(request.instanceId, STAGE_PLAN)
         val response = try {
             val payload = core.rpc(
@@ -116,7 +130,40 @@ class AndroidGameHost(
                     put("apiLevel", Build.VERSION.SDK_INT)
                     put("arch", deviceArch())
                     put("nativeLibraryDir", context.applicationInfo.nativeLibraryDir)
-                    bundledRuntime?.let { put("javaHome", it.absolutePath) }
+                    // Every runtime the device can offer. The core chooses the
+                    // smallest that satisfies the version's required Java
+                    // major (17 for 1.20.1 Forge, 21 for 1.20.5+).
+                    // Downloaded packs live under the external data root.
+                    // Scan locally instead of calling `runtime.pack.list`: the
+                    // list RPC also refreshes the network index and would make
+                    // pressing Play wait on a slow GitHub request.
+                    val installed = installedPackHomes()
+                    put(
+                        "javaHomes",
+                        buildJsonArray {
+                            val seen = mutableSetOf<String>()
+                            bundledRuntimes.forEach { home ->
+                                if (seen.add(home.absolutePath)) {
+                                    add(
+                                        buildJsonObject {
+                                            put("home", home.absolutePath)
+                                            put("major", bundledMajor(home))
+                                        },
+                                    )
+                                }
+                            }
+                            installed.forEach { (home, major) ->
+                                if (seen.add(home.absolutePath)) {
+                                    add(
+                                        buildJsonObject {
+                                            put("home", home.absolutePath)
+                                            put("major", major)
+                                        },
+                                    )
+                                }
+                            }
+                        },
+                    )
                     // LWJGL Android / authlib-injector jars installed under
                     // `filesDir/game-classpath/`; the core puts them on the
                     // classpath after the resolved libraries.
@@ -182,6 +229,29 @@ class AndroidGameHost(
             Intent(GameActivity.ACTION_STOP).setPackage(context.packageName),
         )
         return true
+    }
+
+    /** The major is encoded in the bundled directory name (`jre21`). */
+    private fun bundledMajor(home: File): Int =
+        home.name.removePrefix("jre").toIntOrNull() ?: 21
+
+    /** Zink only makes sense on Adreno + a system Vulkan loader. */
+    private fun supportsZink(): Boolean {
+        val soc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else ""
+        val hardware = (Build.HARDWARE + " " + soc).lowercase()
+        val adreno = hardware.contains("qcom") || hardware.contains("adreno")
+        val loader = File("/system/lib64/libvulkan.so").isFile ||
+            File("/system/lib/libvulkan.so").isFile
+        return adreno && loader
+    }
+
+    /** Installed packs under `<external files>/runtimes/jreNN`. */
+    private fun installedPackHomes(): List<Pair<File, Int>> {
+        val root = context.getExternalFilesDir(null) ?: context.filesDir
+        return File(root, "runtimes").listFiles().orEmpty().mapNotNull { home ->
+            val major = home.name.removePrefix("jre").toIntOrNull() ?: return@mapNotNull null
+            if (File(home, "lib/server/libjvm.so").isFile) home to major else null
+        }
     }
 
     override fun acknowledgeResult() {

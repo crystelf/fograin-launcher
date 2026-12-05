@@ -44,8 +44,12 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Stage the JNI library with scripts/build-android.sh.
+        val requestedAbis = providers.gradleProperty("fograin.abi").orNull
+            ?.split(',')
+            ?.map(String::trim)
+            ?.filter(String::isNotEmpty)
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += requestedAbis ?: listOf("arm64-v8a", "x86_64")
         }
     }
 

@@ -81,10 +81,14 @@ impl Default for LaunchOptions {
 }
 
 /// Renderer ids the Android runtime understands (`[android] renderer`).
-pub const ANDROID_RENDERERS: &[&str] = &["gl4es", "angle", "zink", "virgl"];
+pub const ANDROID_RENDERERS: &[&str] = &["krypton", "gl4es", "zink"];
 
 /// Renderer used when the configuration is empty or names an unknown backend.
-pub const DEFAULT_ANDROID_RENDERER: &str = "gl4es";
+///
+/// Krypton (NG-GL4ES) is the community successor of GL4ES: it keeps the
+/// GL→GLES model that works on every Android GPU while handling 1.20+ shaders
+/// better. It is the default the APK ships.
+pub const DEFAULT_ANDROID_RENDERER: &str = "krypton";
 
 /// Normalizes a renderer id, falling back to GL4ES.
 ///
@@ -108,19 +112,32 @@ pub fn normalize_renderer(value: &str) -> &'static str {
 /// runtime dependency script installs.
 fn renderer_libraries(renderer: &str) -> (&'static str, &'static str) {
     match normalize_renderer(renderer) {
-        "angle" => ("libGLESv2.so", "libEGL.so"),
-        "zink" | "virgl" => ("libGL.so.1", "libEGL.so"),
-        _ => ("libgl4es.so", "libEGL.so"),
+        // Zink exposes desktop GL through Mesa's EGL. LWJGL resolves the GL
+        // entry points through the tiny glX shim, which forwards to Mesa's
+        // `eglGetProcAddress`.
+        // Every renderer goes through the local-only GL shim. LWJGL would
+        // otherwise `dlopen` Krypton with RTLD_GLOBAL and let its statically
+        // linked libc++ interpose HWUI's C++ runtime in the same process.
+        "zink" => ("libfograin_glshim.so", "libEGL_mesa.so"),
+        _ => ("libfograin_glshim.so", "libEGL.so"),
     }
 }
 
 /// Environment variables that select the renderer inside the embedded JVM.
 ///
-/// GL4ES is the default because it has the widest device coverage; the
-/// variables are read by the GLFW/EGL stubs and never enter the cross-platform
-/// configuration.
+/// Krypton is the default because it keeps GL4ES' device coverage while
+/// handling 1.20+ shaders; the variables are read by the GLFW/EGL stubs and
+/// never enter the cross-platform configuration.
+///
+/// `native_library_dir` and `game_dir` are Android paths the renderer needs
+/// (the Turnip ICD JSON and Mesa's shader cache); the function stays pure for
+/// tests by taking them as parameters.
 #[must_use]
-pub fn renderer_environment(renderer: &str) -> BTreeMap<String, String> {
+pub fn renderer_environment(
+    renderer: &str,
+    native_library_dir: &Path,
+    game_dir: &Path,
+) -> BTreeMap<String, String> {
     let renderer = normalize_renderer(renderer);
     let mut env = BTreeMap::new();
     env.insert("FOGRAIN_RENDERER".to_string(), renderer.to_string());
@@ -137,11 +154,69 @@ pub fn renderer_environment(renderer: &str) -> BTreeMap<String, String> {
             env.insert("LIBGL_NOINTOVLHACK".to_string(), "1".to_string());
             env.insert("LIBGL_NOERROR".to_string(), "1".to_string());
             env.insert("FOGRAIN_EGL_LIB".to_string(), "libEGL.so".to_string());
+            env.insert("FOGRAIN_GL_LIB".to_string(), "libgl4es.so".to_string());
         }
-        "angle" => {
+        "zink" => {
+            // Mesa's kopper/Zink EGL needs a Vulkan ICD. The APK ships Turnip
+            // and points the loader at it explicitly; the JSON lives in the
+            // writable game temp directory because the APK native directory
+            // is read-only.
+            let icd = game_dir.join("tmp").join("vulkan_freedreno.json");
+            let _ = std::fs::create_dir_all(game_dir.join("tmp"));
+            let json = format!(
+                "{{\"file_format_version\":\"1.0.0\",\"ICD\":{{\"library_path\":\"{}\",\"api_version\":\"1.3.0\"}}}}",
+                native_library_dir.join("libvulkan_freedreno.so").display()
+            );
+            if std::fs::write(&icd, json).is_ok() {
+                let icd = icd.display().to_string();
+                env.insert("VK_ICD_FILENAMES".to_string(), icd.clone());
+                env.insert("VK_DRIVER_FILES".to_string(), icd);
+            }
+            env.insert(
+                "MESA_LOADER_DRIVER_OVERRIDE".to_string(),
+                "zink".to_string(),
+            );
+            env.insert("GALLIUM_DRIVER".to_string(), "zink".to_string());
+            env.insert("MESA_GL_VERSION_OVERRIDE".to_string(), "4.6".to_string());
+            env.insert("MESA_GLSL_VERSION_OVERRIDE".to_string(), "460".to_string());
+            env.insert(
+                "MESA_GLSL_CACHE_DIR".to_string(),
+                game_dir.join("cache").display().to_string(),
+            );
+            env.insert("force_glsl_extensions_warn".to_string(), "true".to_string());
+            env.insert(
+                "allow_higher_compat_version".to_string(),
+                "true".to_string(),
+            );
+            env.insert(
+                "allow_glsl_extension_directive_midshader".to_string(),
+                "true".to_string(),
+            );
+            // Zink's GLR is loaded from the APK native directory; the EGL
+            // shim (`libfograin_glshim`) reads the same value.
+            env.insert("FOGRAIN_EGL_LIB".to_string(), "libEGL_mesa.so".to_string());
+            env.insert(
+                "DRIVER_PATH".to_string(),
+                native_library_dir.display().to_string(),
+            );
+            env.insert(
+                "DRIVER_LIB".to_string(),
+                "libvulkan_freedreno.so".to_string(),
+            );
+        }
+        _ => {
+            // Krypton needs its SPIRV-Cross helper loaded through gl4es'
+            // `DLOPEN` hook, and the same ES3/normalization switches as the
+            // GL4ES build it descends from.
+            env.insert("LIBGL_USE_MC_COLOR".to_string(), "1".to_string());
+            env.insert("LIBGL_ES".to_string(), "3".to_string());
+            env.insert("LIBGL_GL".to_string(), "31".to_string());
+            env.insert("LIBGL_NORMALIZE".to_string(), "1".to_string());
+            env.insert("LIBGL_NOINTOVLHACK".to_string(), "1".to_string());
+            env.insert("LIBGL_NOERROR".to_string(), "1".to_string());
             env.insert("FOGRAIN_EGL_LIB".to_string(), "libEGL.so".to_string());
+            env.insert("FOGRAIN_GL_LIB".to_string(), "libng_gl4es.so".to_string());
         }
-        _ => {}
     }
     env
 }
@@ -611,7 +686,16 @@ impl LaunchPlan {
         let renderer = match target {
             PlanTarget::Desktop(_) => {
                 if !has_flag(&version_jvm, "-Djava.library.path") {
-                    jvm_args.push(format!("-Djava.library.path={}", natives_dir.display()));
+                    // `System.loadLibrary` (used by the javaagent and by JNA)
+                    // searches `java.library.path`, not `LD_LIBRARY_PATH`.
+                    jvm_args.push(format!(
+                        "-Djava.library.path={}",
+                        join_classpath(&[
+                            natives_dir.clone(),
+                            java_home.join("lib"),
+                            java_home.join("lib").join("server"),
+                        ])
+                    ));
                 }
                 None
             }
@@ -625,7 +709,14 @@ impl LaunchPlan {
                         && !argument.starts_with("-Dorg.lwjgl.egl.libname=")
                 });
                 let (gl_library, egl_library) = renderer_libraries(&android.renderer);
-                jvm_args.push(format!("-Djava.library.path={}", natives_dir.display()));
+                // `System.loadLibrary` (used by the javaagent and by JNA)
+                // searches `java.library.path`, not `LD_LIBRARY_PATH`.
+                let java_libraries = join_classpath(&[
+                    natives_dir.clone(),
+                    java_home.join("lib"),
+                    java_home.join("lib").join("server"),
+                ]);
+                jvm_args.push(format!("-Djava.library.path={java_libraries}"));
                 // Mod compatibility: the game still sees a Linux JVM. This
                 // is a runtime property, not a rule decision.
                 jvm_args.push("-Dos.name=Linux".to_string());
@@ -645,7 +736,11 @@ impl LaunchPlan {
                 jvm_args.push(format!("-Djava.io.tmpdir={}", temporary.display()));
                 jvm_args.push(format!("-Djna.tmpdir={}", temporary.display()));
 
-                env.extend(renderer_environment(&android.renderer));
+                env.extend(renderer_environment(
+                    &android.renderer,
+                    &android.native_library_dir,
+                    &game_dir,
+                ));
                 let mut search: Vec<PathBuf> = vec![
                     natives_dir.clone(),
                     java_home.join("lib"),
@@ -690,7 +785,6 @@ impl LaunchPlan {
         // authlib-injector must install before Minecraft's authlib loads.
         jvm_args.extend(account.jvm_args());
         jvm_args.extend(version_jvm);
-
         if matches!(target, PlanTarget::Desktop(_))
             && cfg!(target_os = "macos")
             && !jvm_args.iter().any(|arg| arg == "-XstartOnFirstThread")
@@ -2574,7 +2668,7 @@ mod tests {
         AndroidLaunchOptions {
             arch: JavaArch::Arm64,
             api_level: 34,
-            renderer: "gl4es".to_string(),
+            renderer: "krypton".to_string(),
             extra_classpath: vec![runtime_jar],
             native_library_dir: native,
             java_home,
@@ -2623,7 +2717,7 @@ mod tests {
         assert!(plan.program.is_none());
         assert!(plan.jvm_library.as_ref().is_some_and(|path| path.is_file()));
         assert!(plan.jli_library.is_some());
-        assert_eq!(plan.renderer.as_deref(), Some("gl4es"));
+        assert_eq!(plan.renderer.as_deref(), Some("krypton"));
         assert!(
             plan.classpath
                 .iter()
@@ -2640,7 +2734,7 @@ mod tests {
         assert!(joined.contains("-Dos.name=Linux"));
         assert!(joined.contains("-Dos.version=Android-34"));
         assert!(joined.contains("-Djava.awt.headless=true"));
-        assert!(joined.contains("-Dorg.lwjgl.opengl.libname=libgl4es.so"));
+        assert!(joined.contains("-Dorg.lwjgl.opengl.libname=libfograin_glshim.so"));
         assert!(joined.contains("-Dorg.lwjgl.egl.libname=libEGL.so"));
         assert!(joined.contains("-Dorg.lwjgl.vulkan.libname=libvulkan.so"));
         assert!(joined.contains("-Dglfwstub.initEgl=false"));
@@ -2652,9 +2746,13 @@ mod tests {
         assert!(!joined.contains("-XstartOnFirstThread"));
         assert_eq!(
             plan.env.get("FOGRAIN_RENDERER").map(String::as_str),
-            Some("gl4es")
+            Some("krypton")
         );
         assert_eq!(plan.env.get("LIBGL_ES").map(String::as_str), Some("3"));
+        assert_eq!(
+            plan.env.get("FOGRAIN_GL_LIB").map(String::as_str),
+            Some("libng_gl4es.so")
+        );
         assert_eq!(plan.env.get("LIBGL_GL").map(String::as_str), Some("31"));
         assert!(plan.env.contains_key("LD_LIBRARY_PATH"));
 
@@ -2734,10 +2832,15 @@ mod tests {
     fn renderer_normalization_is_stable() {
         assert_eq!(normalize_renderer(""), DEFAULT_ANDROID_RENDERER);
         assert_eq!(normalize_renderer("GL4ES"), "gl4es");
-        assert_eq!(normalize_renderer("angle"), "angle");
+        assert_eq!(normalize_renderer("zink"), "zink");
         assert_eq!(normalize_renderer("unknown"), DEFAULT_ANDROID_RENDERER);
-        assert_eq!(renderer_environment("angle")["FOGRAIN_RENDERER"], "angle");
-        assert_eq!(renderer_environment("zink")["FOGRAIN_RENDERER"], "zink");
+        assert_eq!(normalize_renderer("angle"), DEFAULT_ANDROID_RENDERER);
+        let native = Path::new("/native");
+        let game = Path::new("/game");
+        assert_eq!(
+            renderer_environment("zink", native, game)["FOGRAIN_RENDERER"],
+            "zink"
+        );
     }
 
     #[test]

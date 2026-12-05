@@ -90,8 +90,8 @@ editor later) lives in `:android`, not here.
 ## Build
 
 ```bash
-./scripts/fetch-android-runtime-deps.sh             # GL4ES + FCL LWJGL + JRE
-./scripts/build-android-runtime.sh                  # CMake / JNI libraries
+./scripts/fetch-android-runtime-deps.sh --abi arm64-v8a   # JRE + renderers + LWJGL
+./scripts/build-android-runtime.sh --abi arm64-v8a        # CMake / JNI libraries
 ```
 
 `fetch-android-runtime-deps.sh` packages the Android OpenJDK 17 as
@@ -122,16 +122,21 @@ the real launcher UI ("Play" → `GameActivity`).
 
 ## Known gaps
 
-- Surface rotation/rebuild keeps the first surface; the lifecycle work is the
-  next M2 item. The overlay re-lays-out, but the game's EGL surface is still
-  bound to the first `ANativeWindow`.
+- The native surface slot rebuilds the `EGLSurface` while keeping the
+  `EGLContext`, so rotation and split-screen no longer restart the JVM.
 - The control editor, gamepad and gyroscope mapping are M4/M5; M3 ships the
   default layout and the touch/mouse/keyboard path.
 - Renderer selection is a launcher setting and takes effect on the next launch;
   the debug drawer is read-only.
 - GL4ES 1.1.6 needs the shader patch for Minecraft 1.20's GLSL 150 shaders;
   the Minecraft jar itself is never modified.
-- The JRE pack is not bundled; only the runtime-pack index installs it.
+- JRE 21 is bundled (`assets/runtime/jre21.zip`); JRE 17 is available as a
+  downloadable runtime pack for older modpacks.
+- Krypton (NG-GL4ES) is the default renderer; GL4ES is selectable. Zink with
+  Turnip is packaged but experimental and only enabled on Adreno devices with
+  a system Vulkan loader.
+- Forge/NeoForge installers run through `libfograin_java.so`, a standalone
+  `java`-compatible launcher in the APK native directory.
 - OpenAL is the FCL `libopenal.so`; sound initialization works on the emulator.
 
 ## Licenses

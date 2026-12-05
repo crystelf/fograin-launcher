@@ -314,7 +314,7 @@
     <string name="settings_java">Java</string>
     <string name="java_title">Java 執行環境</string>
     <string name="java_back">返回設定</string>
-    <string name="java_unsupported">目前平台沒有可直接下載的官方 Java 執行環境。請安裝系統 JDK；Android 的遊戲執行環境由後續版本提供。</string>
+    <string name="java_unsupported">目前平台沒有可直接下載的官方 Java 執行環境。桌面端請安裝系統 JDK；Android 端由內建執行環境或執行環境套件提供。</string>
     <string name="java_auto_download">缺少時自動下載</string>
     <string name="java_auto_download_body">安裝載入器或啟動遊戲時自動補全對應 Java；關閉後只使用已發現的執行環境。</string>
     <string name="java_installed_title">已安裝</string>
@@ -969,8 +969,15 @@
     <string name="game_process_died">遊戲程序意外結束，請查看日誌。</string>
     <string name="game_jvm_failed">Java 執行階段啟動失敗。</string>
     <string name="android_runtime_title">Android 執行階段</string>
-    <string name="android_runtime_body">遊戲使用獨立的 Android OpenJDK 執行階段；首次啟動前需要下載。</string>
-    <string name="android_runtime_empty">還沒有可用的執行階段套件。</string>
+    <string name="android_runtime_body">遊戲使用內建的 Android OpenJDK。1.20.5 以上需要 Java 21，1.20.4 以下可用 Java 17。</string>
+    <string name="android_runtime_empty">沒有可用的執行階段；內建執行階段會在首次使用時自動解壓縮。</string>
+    <string name="android_runtime_bundled">內建</string>
+    <string name="android_runtime_extracting">首次使用時自動解壓縮</string>
+    <string name="android_runtime_java_requirements">版本與 Java 要求</string>
+    <string name="android_runtime_req_modern">1.20.5 以上</string>
+    <string name="android_runtime_req_legacy">1.17 – 1.20.4</string>
+    <string name="android_runtime_req_old">1.16.5 及更早</string>
+    <string name="android_runtime_req_java">Java %1$d</string>
     <string name="android_runtime_index_unset">尚未設定執行階段索引位址（[android] pack_index_url）。</string>
     <string name="android_runtime_install">下載</string>
     <string name="android_runtime_installing">正在下載…</string>

@@ -69,6 +69,9 @@ kotlin {
     sourceSets.getByName("androidMain").dependencies {
         implementation(libs.androidx.activity.compose)
         implementation(libs.kotlinx.coroutines.android)
+        // Bundled Java runtime discovery/extraction lives in the Android-only
+        // runtime module. Desktop never sees this dependency.
+        implementation(project(":android-runtime"))
     }
 
     // Coil's OkHttp network fetcher is JVM-only; `jvmMain` covers Android and desktop.

@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -147,6 +148,13 @@ class GameActivity : ComponentActivity() {
             intent.getStringExtra(EXTRA_PLAN_PATH),
         )
         plan = envelope?.plan
+        // Krypton initializes EGL in its library constructor. Load it before
+        // Compose/HWUI creates its own EGL context; loading it later leaves
+        // HWUI's display in a destroyed state on API 35.
+        if (plan?.renderer == "krypton") {
+            runCatching { System.loadLibrary("ng_gl4es") }
+                .onFailure { Log.w("GameActivity", "Krypton preload failed", it) }
+        }
         instanceName = intent.getStringExtra(EXTRA_INSTANCE_NAME).orEmpty()
         versionLine = intent.getStringExtra(EXTRA_VERSION_LINE).orEmpty()
         val seed = GameSettings.fromCore(envelope?.android)

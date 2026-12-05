@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use fg_core::Platform;
+use fg_core::{Error, ErrorKind, Platform};
 use fg_game::launch::{AndroidLaunchOptions, LaunchPlan, normalize_renderer};
 use fg_game::version::ResolvedVersion;
 
@@ -239,7 +239,14 @@ impl Service {
         username: Option<&str>,
     ) -> Result<LaunchPlan> {
         let (instance, resolved, java, session) = self
-            .resolve_launch_inputs(instance_id, account_id, username, JavaArch::host(), None)
+            .resolve_launch_inputs(
+                instance_id,
+                account_id,
+                username,
+                JavaArch::host(),
+                None,
+                &[],
+            )
             .await?;
         LaunchPlan::build(
             &self.layout,
@@ -265,9 +272,21 @@ impl Service {
                 request.username.as_deref(),
                 arch,
                 request.java_home.as_deref().map(Path::new),
+                &request.java_homes,
             )
             .await?;
         if Platform::detect() == Platform::Android {
+            if resolved
+                .raw
+                .main_class
+                .as_deref()
+                .is_some_and(|main| main.contains("BootstrapLauncher"))
+            {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "error.launch.forge_unsupported",
+                ));
+            }
             let android = self.android_options(request, &instance, &java, arch)?;
             LaunchPlan::build_android(
                 &self.layout,
@@ -300,6 +319,7 @@ impl Service {
         username: Option<&str>,
         arch: JavaArch,
         java_home_override: Option<&Path>,
+        android_java_homes: &[JavaHomeCandidate],
     ) -> Result<(Instance, ResolvedVersion, JavaRuntime, AuthSession)> {
         let manager = self.manager();
         let instance = manager.load(instance_id)?;
@@ -331,6 +351,10 @@ impl Service {
             // A runtime bundled with the APK (or explicitly staged) wins over
             // the selection/download path. This keeps `launch.plan` offline.
             explicit_java(path)?
+        } else if let Some(candidate) =
+            select_android_java(android_java_homes, resolved.java_major)?
+        {
+            candidate
         } else if let Some(path) = merged.java() {
             explicit_java(path)?
         } else {
@@ -359,11 +383,10 @@ impl Service {
         arch: JavaArch,
     ) -> Result<AndroidLaunchOptions> {
         let config = self.config()?;
-        let java_home = request
-            .java_home
-            .as_deref()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| java.home.clone());
+        // `resolve_launch_inputs` already resolved the explicit/bundled
+        // runtime; using `java.home` keeps the plan and the JVM library from
+        // the same pack.
+        let java_home = java.home.clone();
         let jvm_library = fg_java::android_jvm_library(&java_home).ok_or_else(|| {
             Error::with_detail(
                 ErrorKind::NotFound,
@@ -400,6 +423,57 @@ impl Service {
                 .join("latest.log"),
         })
     }
+}
+
+/// Picks the smallest embedded runtime that satisfies the version's Java
+/// requirement.
+///
+/// A device that ships only Java 21 can still launch 1.20.1, and a device with
+/// both 17 and 21 uses 17 for 1.20.1 (Forge 1.20.1 is happiest there) and 21
+/// for 1.20.5+. Returning an error here is deliberate: launching a 1.21 game
+/// on Java 17 only moves the failure into the JVM.
+fn select_android_java(
+    homes: &[JavaHomeCandidate],
+    required: u32,
+) -> Result<Option<fg_java::JavaRuntime>> {
+    if homes.is_empty() {
+        return Ok(None);
+    }
+    let mut available = Vec::new();
+    let mut best: Option<(u32, fg_java::JavaRuntime)> = None;
+    for candidate in homes {
+        let home = Path::new(candidate.home.trim());
+        if home.as_os_str().is_empty() {
+            continue;
+        }
+        // The bundled packs contain `bin/java` (an Android ELF), so
+        // `JavaRuntime::from_home` may classify them as desktop. The launch
+        // contract is the presence of `lib/server/libjvm.so`, not the kind.
+        if fg_java::android_jvm_library(home).is_none() {
+            continue;
+        }
+        let Some(runtime) = fg_java::JavaRuntime::from_home(home, fg_java::JavaSource::ExtraRoot)
+        else {
+            return Err(Error::with_detail(
+                ErrorKind::NotFound,
+                "error.launch.java_home",
+                format!("{} has no lib/server/libjvm.so", home.display()),
+            ));
+        };
+        let major = runtime.major().unwrap_or(candidate.major);
+        available.push(major);
+        if major >= required && best.as_ref().is_none_or(|(current, _)| major < *current) {
+            best = Some((major, runtime));
+        }
+    }
+    if let Some((_, runtime)) = best {
+        return Ok(Some(runtime));
+    }
+    Err(Error::with_detail(
+        ErrorKind::Unsupported,
+        "error.launch.java_required",
+        format!("Java {required} is required; available: {available:?}"),
+    ))
 }
 
 /// Non-fatal plan issues the Android host should surface.

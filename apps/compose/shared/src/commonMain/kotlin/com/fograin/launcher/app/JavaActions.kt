@@ -5,11 +5,16 @@ import com.fograin.launcher.platform.CoreAndroidPackList
 import com.fograin.launcher.platform.CoreEvent
 import com.fograin.launcher.platform.CoreJavaCatalog
 import com.fograin.launcher.platform.CoreJavaList
+import com.fograin.launcher.platform.BundledJavaRuntime
+import com.fograin.launcher.platform.CoreAndroidPackMarker
 import com.fograin.launcher.platform.CoreJavaRuntime
 import com.fograin.launcher.platform.decode
+import com.fograin.launcher.platform.ensureBundledJavaRuntimes
 import com.fograin.launcher.platform.stringOrNull
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -110,12 +115,23 @@ class JavaActions(private val model: AppModel) {
         if (model.state.value.gameCapabilities.embeddedRuntime) {
             try {
                 val packs = model.core.rpc("runtime.pack.list").decode<CoreAndroidPackList>()
+                // The APK's own runtimes are not in the core's pack index;
+                // merge them here so the page can show "内置 Java 21" before
+                // the user has ever launched a game.
+                val bundled = withContext(Dispatchers.IO) {
+                    runCatching { ensureBundledJavaRuntimes() }.getOrDefault(emptyList())
+                }
                 if (current != generation) return
+                val bundledRows = bundled.map { it.toPackMarker() }
+                val alreadyBundled: (com.fograin.launcher.platform.CoreAndroidPack) -> Boolean = { pack ->
+                    bundledRows.any { row -> row.major == pack.major && row.arch == pack.arch }
+                }
                 model.setState {
                     it.copy(
                         java = it.java.copy(
-                            androidPacks = packs.available,
-                            androidInstalled = packs.installed,
+                            androidPacks = packs.available.filterNot(alreadyBundled),
+                            androidInstalled = (bundledRows + packs.installed)
+                                .distinctBy { row -> row.id },
                             androidIndexUrl = packs.packIndexUrl,
                             androidIndexError = packs.indexError,
                         ),
@@ -136,6 +152,18 @@ class JavaActions(private val model: AppModel) {
         }
         loading = false
     }
+
+    /** Adapter so bundled rows use the same card/list model as pack markers. */
+    private fun BundledJavaRuntime.toPackMarker(): CoreAndroidPackMarker =
+        CoreAndroidPackMarker(
+            id = id,
+            major = major,
+            arch = arch,
+            version = version.ifBlank { major.toString() },
+            path = home,
+            bundled = true,
+            sizeBytes = sizeBytes,
+        )
 
     /** Fast inventory read used by the instance settings Java picker. */
     suspend fun runtimes(): List<CoreJavaRuntime> =

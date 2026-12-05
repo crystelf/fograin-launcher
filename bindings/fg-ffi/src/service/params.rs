@@ -306,6 +306,12 @@ pub(super) struct InstallStartRequest {
     pub(super) loader_kind: String,
     #[serde(default)]
     pub(super) loader_version: Option<String>,
+    /// Android: runtime home for the installer JVM.
+    #[serde(default)]
+    pub(super) java_home: Option<String>,
+    /// Android: `fograin_java` executable in the APK native directory.
+    #[serde(default)]
+    pub(super) java_launcher: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -357,6 +363,16 @@ pub(super) struct LaunchStartRequest {
     pub(super) username: Option<String>,
 }
 
+/// One embedded Android runtime the UI can offer to `launch.plan`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct JavaHomeCandidate {
+    /// Absolute runtime home (`release`, `lib/server/libjvm.so`).
+    pub(super) home: String,
+    /// Java feature release the runtime provides.
+    pub(super) major: u32,
+}
+
 /// `launch.plan` — builds a plan for either platform without spawning.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -384,6 +400,10 @@ pub(super) struct LaunchPlanRequest {
     /// Installed runtime home; empty uses the Java selection.
     #[serde(default)]
     pub(super) java_home: Option<String>,
+    /// Android: every bundled/installed runtime. The core picks the smallest
+    /// one that satisfies the version's required Java major.
+    #[serde(default)]
+    pub(super) java_homes: Vec<JavaHomeCandidate>,
 }
 
 /// `session.report` — records an Android game session that ran in `:game`.

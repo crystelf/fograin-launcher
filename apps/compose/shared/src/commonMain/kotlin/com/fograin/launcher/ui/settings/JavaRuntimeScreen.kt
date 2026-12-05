@@ -48,6 +48,7 @@ import com.fograin.launcher.platform.CoreAndroidPack
 import com.fograin.launcher.platform.CoreAndroidPackMarker
 import com.fograin.launcher.platform.CoreJavaCatalogEntry
 import com.fograin.launcher.platform.CoreJavaRuntime
+import com.fograin.launcher.platform.coreErrorCopy
 import com.fograin.launcher.resources.*
 import com.fograin.launcher.ui.components.DropdownField
 import com.fograin.launcher.ui.components.PageHeader
@@ -176,6 +177,25 @@ fun JavaRuntimeScreen(
                 item {
                     JavaCard {
                         Text(
+                            text = stringResource(Res.string.android_runtime_java_requirements),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        JavaRequirementRow(
+                            stringResource(Res.string.android_runtime_req_modern),
+                            stringResource(Res.string.android_runtime_req_java, 21),
+                        )
+                        JavaRequirementRow(
+                            stringResource(Res.string.android_runtime_req_legacy),
+                            stringResource(Res.string.android_runtime_req_java, 17),
+                        )
+                        JavaRequirementRow(
+                            stringResource(Res.string.android_runtime_req_old),
+                            stringResource(Res.string.android_runtime_req_java, 8),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
                             text = stringResource(Res.string.android_runtime_body),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -194,10 +214,11 @@ fun JavaRuntimeScreen(
                             DropdownField(
                                 value = rendererLabel(state.settingsWindow.android.renderer),
                                 options = listOf(
+                                    "Krypton" to { model.settings.setAndroidRenderer("krypton") },
+                                    "Vulkan (Zink + Turnip)" to {
+                                        model.settings.setAndroidRenderer("zink")
+                                    },
                                     "GL4ES" to { model.settings.setAndroidRenderer("gl4es") },
-                                    "ANGLE" to { model.settings.setAndroidRenderer("angle") },
-                                    "Zink" to { model.settings.setAndroidRenderer("zink") },
-                                    "VirGL" to { model.settings.setAndroidRenderer("virgl") },
                                 ),
                                 enabled = java.androidPackTaskId == null,
                             )
@@ -216,7 +237,7 @@ fun JavaRuntimeScreen(
                             Text(
                                 text = stringResource(
                                     Res.string.android_runtime_index_error,
-                                    indexError,
+                                    coreErrorCopy(indexError, null),
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
@@ -255,15 +276,26 @@ fun JavaRuntimeScreen(
                     val pack = java.androidInstalled[index]
                     AndroidPackCard(
                         title = "Java ${pack.major} · ${pack.arch}",
-                        version = stringResource(
-                            Res.string.android_runtime_version,
-                            pack.version,
-                        ),
+                        version = if (pack.bundled && pack.path.isBlank()) {
+                            stringResource(Res.string.android_runtime_extracting)
+                        } else {
+                            stringResource(
+                                Res.string.android_runtime_version,
+                                pack.version,
+                            )
+                        },
                         installed = true,
                         installing = false,
                         fraction = null,
+                        badge = if (pack.bundled) {
+                            stringResource(Res.string.android_runtime_bundled)
+                        } else {
+                            null
+                        },
                         onInstall = null,
-                        onRemove = { androidDeleteTarget = pack },
+                        onRemove = if (pack.bundled) null else {
+                            { androidDeleteTarget = pack }
+                        },
                     )
                 }
                 val available = java.androidPacks.filter { !it.installed }
@@ -291,16 +323,20 @@ fun JavaRuntimeScreen(
                 item { Spacer(Modifier.height(8.dp)) }
             }
 
-            item {
-                SectionTitle(
-                    title = stringResource(Res.string.java_installed_title),
-                    trailing = stringResource(
-                        Res.string.java_installed_count,
-                        java.runtimes.size,
-                    ),
-                )
+            val showDesktopRuntimes = !state.gameCapabilities.embeddedRuntime ||
+                java.runtimes.isNotEmpty()
+            if (showDesktopRuntimes) {
+                item {
+                    SectionTitle(
+                        title = stringResource(Res.string.java_installed_title),
+                        trailing = stringResource(
+                            Res.string.java_installed_count,
+                            java.runtimes.size,
+                        ),
+                    )
+                }
             }
-            if (java.error != null) {
+            if (showDesktopRuntimes && java.error != null) {
                 item {
                     JavaCard {
                         Text(
@@ -316,7 +352,7 @@ fun JavaRuntimeScreen(
                         }
                     }
                 }
-            } else if (java.isLoading && java.runtimes.isEmpty()) {
+            } else if (showDesktopRuntimes && java.isLoading && java.runtimes.isEmpty()) {
                 item {
                     JavaCard {
                         Row(
@@ -332,7 +368,7 @@ fun JavaRuntimeScreen(
                         }
                     }
                 }
-            } else if (java.runtimes.isEmpty()) {
+            } else if (showDesktopRuntimes && java.runtimes.isEmpty()) {
                 item {
                     JavaCard {
                         Text(
@@ -342,7 +378,7 @@ fun JavaRuntimeScreen(
                         )
                     }
                 }
-            } else {
+            } else if (showDesktopRuntimes) {
                 items(java.runtimes.size) { index ->
                     val runtime = java.runtimes[index]
                     JavaRuntimeCard(
@@ -356,7 +392,7 @@ fun JavaRuntimeScreen(
                 }
             }
 
-            if (java.supported) {
+            if (java.supported && !state.gameCapabilities.embeddedRuntime) {
                 item {
                     SectionTitle(
                         title = stringResource(Res.string.java_available_title),
@@ -510,6 +546,26 @@ private fun JavaCard(content: @Composable () -> Unit) {
 }
 
 @Composable
+private fun JavaRequirementRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
 private fun SectionTitle(title: String, trailing: String?) {
     Row(
         modifier = Modifier
@@ -535,10 +591,9 @@ private fun SectionTitle(title: String, trailing: String?) {
 
 /** Display name of a renderer id; product names stay untranslated. */
 private fun rendererLabel(id: String): String = when (id) {
-    "angle" -> "ANGLE"
-    "zink" -> "Zink"
-    "virgl" -> "VirGL"
-    else -> "GL4ES"
+    "gl4es" -> "GL4ES"
+    "zink" -> "Vulkan (Zink + Turnip)"
+    else -> "Krypton"
 }
 
 /** One Android runtime pack row: install or delete, with download progress. */
@@ -549,6 +604,7 @@ private fun AndroidPackCard(
     installed: Boolean,
     installing: Boolean,
     fraction: Double?,
+    badge: String? = null,
     onInstall: (() -> Unit)?,
     onRemove: (() -> Unit)?,
 ) {
@@ -564,10 +620,28 @@ private fun AndroidPackCard(
                 tint = MaterialTheme.colorScheme.primary,
             )
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyLarge,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    if (badge != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ) {
+                            Text(
+                                text = badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = version,
                     style = MaterialTheme.typography.bodySmall,
@@ -579,11 +653,13 @@ private fun AndroidPackCard(
                 }
             }
             if (installed) {
-                IconButton(onClick = onRemove ?: {}) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = stringResource(Res.string.android_runtime_remove),
-                    )
+                if (onRemove != null) {
+                    IconButton(onClick = onRemove) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = stringResource(Res.string.android_runtime_remove),
+                        )
+                    }
                 }
             } else {
                 OutlinedButton(

@@ -173,13 +173,13 @@ impl LauncherConfig {
 
 /// `[android]` — options that only affect the embedded Android runtime.
 ///
-/// Renderers are ids, not library names: the mapping to `libgl4es.so` /
-/// `libGLESv2.so` lives in `fg-game::launch` so a config file cannot inject an
-/// arbitrary `dlopen` path.
+/// Renderers are ids, not library names: the mapping to `libng_gl4es.so` /
+/// `libgl4es.so` / `libEGL_mesa.so` lives in `fg-game::launch` so a config file
+/// cannot inject an arbitrary `dlopen` path.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AndroidConfig {
-    /// `gl4es` (default), `angle`, `zink` or `virgl`.
+    /// `krypton` (default), `gl4es` or `zink` (Vulkan/Turnip).
     pub renderer: String,
     /// Pinned runtime pack id; empty selects the pack matching the version.
     pub runtime_id: String,
@@ -207,7 +207,7 @@ pub struct AndroidConfig {
 impl Default for AndroidConfig {
     fn default() -> Self {
         Self {
-            renderer: "gl4es".to_string(),
+            renderer: "krypton".to_string(),
             runtime_id: String::new(),
             resolution_scale: 1.0,
             max_refresh_rate: true,
@@ -223,9 +223,14 @@ impl Default for AndroidConfig {
     }
 }
 
+/// Index the release workflow publishes next to the APK. Keeping the default
+/// here means a fresh install can download a fallback runtime without the user
+/// editing `launcher.toml` first.
+pub const DEFAULT_ANDROID_PACK_INDEX: &str = "https://github.com/crystelf/fograin-launcher/releases/download/runtime-packs/android-runtime-index.json";
+
 impl AndroidConfig {
     /// Renderer ids the runtime understands.
-    pub const RENDERERS: &'static [&'static str] = &["gl4es", "angle", "zink", "virgl"];
+    pub const RENDERERS: &'static [&'static str] = &["krypton", "gl4es", "zink"];
     /// Gesture modes understood by the touch layer.
     pub const GESTURE_MODES: &'static [&'static str] = &["build", "fight"];
     /// Long-press actions understood by the touch layer.
@@ -233,7 +238,7 @@ impl AndroidConfig {
 
     /// Clamps numeric fields and normalizes enum-like strings.
     pub fn normalize(&mut self) {
-        self.renderer = normalize_choice(&self.renderer, Self::RENDERERS, "gl4es");
+        self.renderer = normalize_choice(&self.renderer, Self::RENDERERS, "krypton");
         self.gesture_mode = normalize_choice(&self.gesture_mode, Self::GESTURE_MODES, "build");
         self.long_press_action =
             normalize_choice(&self.long_press_action, Self::LONG_PRESS_ACTIONS, "attack");
@@ -857,7 +862,7 @@ timeout_secs = 20
     #[test]
     fn android_section_defaults_are_sane() {
         let config = LauncherConfig::new();
-        assert_eq!(config.android.renderer, "gl4es");
+        assert_eq!(config.android.renderer, "krypton");
         assert_eq!(config.android.gesture_mode, "build");
         assert_eq!(config.android.long_press_action, "attack");
         assert!((config.android.resolution_scale - 1.0).abs() < f32::EPSILON);

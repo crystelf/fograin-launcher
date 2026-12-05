@@ -149,7 +149,7 @@ data class CoreLauncherSettings(
 /** `[android]` section; ignored by desktop builds. */
 @Serializable
 data class CoreAndroidSettings(
-    val renderer: String = "gl4es",
+    val renderer: String = "krypton",
     val runtimeId: String = "",
     val resolutionScale: Float = 1f,
     val maxRefreshRate: Boolean = true,
@@ -926,6 +926,10 @@ data class CoreAndroidPackMarker(
     val arch: String = "",
     val version: String = "",
     val home: String = "",
+    /** Absolute runtime directory (Rust fills it; the bundled rows do too). */
+    val path: String = "",
+    /** True for a runtime that ships inside the APK. */
+    val bundled: Boolean = false,
     val installedAtMs: Long = 0,
     val sizeBytes: Long = 0,
     val license: String? = null,

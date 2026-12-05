@@ -143,28 +143,55 @@ impl Service {
         // Validate the version before queueing so the wizard can surface a
         // problem in place instead of through a task failure.
         let resolved = self.resolver()?.resolve_remote(&request.version).await?;
+        let android_launcher = request
+            .java_launcher
+            .as_deref()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_file());
+        let android_home = request
+            .java_home
+            .as_deref()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_dir());
         let java = if loader_kind.is_some_and(LoaderKind::requires_java) {
-            let configured = target_instance
-                .as_ref()
-                .and_then(|instance| instance.overrides.java.clone())
-                .or_else(|| self.config().ok().and_then(|config| config.game.java));
-            if let Some(path) = configured {
-                explicit_java(&path)?.executable
+            if let Some(launcher) = android_launcher.clone() {
+                // Android has no `bin/java`; the bundled wrapper creates the
+                // embedded JVM and runs the installer/processor main class.
+                Some(launcher)
             } else {
-                let selection = self
-                    .ensure_java(
-                        resolved.java_major,
-                        resolved.java_component(),
-                        JavaArch::host(),
-                        false,
-                    )
-                    .await?;
-                selection.runtime.executable
+                let configured = target_instance
+                    .as_ref()
+                    .and_then(|instance| instance.overrides.java.clone())
+                    .or_else(|| self.config().ok().and_then(|config| config.game.java));
+                if let Some(path) = configured {
+                    explicit_java(&path)?.executable
+                } else {
+                    let selection = self
+                        .ensure_java(
+                            resolved.java_major,
+                            resolved.java_component(),
+                            JavaArch::host(),
+                            false,
+                        )
+                        .await?;
+                    selection.runtime.executable
+                }
             }
         } else {
             None
         };
-        let installer = self.installer_with_java(java)?;
+        let native_dir = android_launcher
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(Path::to_path_buf);
+        let installer = self
+            .installer_with_java(java)?
+            .with_java_home(android_home)
+            .with_java_native_dir(native_dir);
         let plan = match (loader_kind, loader_version.as_deref()) {
             (Some(kind), Some(version)) => {
                 installer
