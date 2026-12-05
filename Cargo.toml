@@ -63,6 +63,18 @@ zip = { version = "9.3.0", default-features = false, features = [
 ] }
 wiremock = "0.6.5"
 
+# Local builds keep only line tables. Full DWARF is what makes a debug fg-ffi
+# cdylib ~50 MB and the Android JNI library ~200 MB; `debug = 2` is enough when
+# a native debugger really needs locals.
+[profile.dev]
+debug = "line-tables-only"
+# Incremental state is per crate and grew past 15 GB in this workspace.
+# Set CARGO_INCREMENTAL=1 for a long single-crate refactor.
+incremental = false
+
+[profile.test]
+debug = "line-tables-only"
+
 [profile.release]
 codegen-units = 1
 lto = true

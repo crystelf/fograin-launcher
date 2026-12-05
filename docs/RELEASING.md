@@ -81,7 +81,7 @@ GitHub Release 的正文，或发布下一个 patch 版本。
 
 `.github/workflows/ci.yml` 在以下时机运行：
 
-- 推送到 `main`；
+- 推送到 `main` 或 `dev`；
 - Pull Request；
 - Release 工作流通过 `workflow_call` 调用；
 - 手动 `workflow_dispatch`。
@@ -92,7 +92,9 @@ GitHub Release 的正文，或发布下一个 patch 版本。
 - Gradle wrapper 校验；
 - `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test`；
 - macOS / Linux / Windows 的 `:shared:desktopTest` 与 `:desktop:test`；
-- Android 的 Rust JNI 构建、`assembleDebug` 与 `assembleRelease`。
+- Android 的 Rust JNI 构建、`assembleDebug` 与 `assembleRelease`；
+- 桌面 JNI 与 Android 调试 APK 作为临时产物上传（保留 14 天），本地可用
+  `./scripts/fetch-ci-artifacts.sh` 下载，省去重复的 Rust/NDK 构建。
 
 ## 首个版本发布前的检查清单
 

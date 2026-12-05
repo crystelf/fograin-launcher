@@ -201,15 +201,28 @@ Rebuild the JNI library after **any** Rust change. `:desktop:run` loads the
 staged copy under `desktop/src/main/resources/native/`, not `target/`, so
 skipping this step silently runs stale core code.
 
+When the Rust core did not change, stage CI's build instead of compiling:
+`./scripts/fetch-ci-artifacts.sh --desktop` (artifacts expire after 14 days).
+
 ### Android
 
 ```bash
 export ANDROID_HOME=~/Library/Android/sdk      # macOS example; local.properties also works
 ./scripts/fetch-android-runtime-deps.sh --abi arm64-v8a   # JRE 21, Krypton, Mesa, LWJGL
-./scripts/build-android.sh --abi arm64-v8a                # --debug, --api 26
+./scripts/build-android.sh --debug --abi arm64-v8a        # --api 26
 ./apps/compose/gradlew -p apps/compose :android:assembleDebug -Pfograin.abi=arm64-v8a
 adb install -r apps/compose/android/build/outputs/apk/debug/android-debug.apk
 ```
+
+`arm64-v8a` is the default and the only shipping ABI; Apple-silicon emulators
+run arm64 images, so do not build x86_64 unless an Intel host needs it. The
+`--emulator` flag builds an x86_64 debug APK without the embedded JRE or game
+classpath (`-Pfograin.slim=true`) for UI work. `./scripts/fetch-ci-artifacts.sh
+--android` downloads CI's debug APK when no NDK build is needed.
+
+Build output is disposable: `./scripts/clean-build.sh --dry-run` reports the
+footprint, `--runtime` also drops the downloaded Android runtime. Never commit
+or copy `target/` between machines.
 
 ### Design tokens
 

@@ -7,14 +7,21 @@ plugins {
 }
 
 // Release builds ship one APK per ABI; `-Pfograin.abi=arm64-v8a` narrows a
-// local build to a single ABI. Debug builds default to both so the emulator
-// and a physical device share one artifact.
+// local build to a single ABI. arm64-v8a is the default because that is the
+// shipping ABI and the one an Apple-silicon emulator runs natively; x86_64 is
+// opt-in for Intel hosts.
 val requestedAbis = providers.gradleProperty("fograin.abi").orNull
     ?.split(',')
     ?.map(String::trim)
     ?.filter(String::isNotEmpty)
     ?.takeIf { it.isNotEmpty() }
-    ?: listOf("arm64-v8a", "x86_64")
+    ?: listOf("arm64-v8a")
+
+// `-Pfograin.slim=true` builds a UI-only emulator APK: the embedded JRE and the
+// game classpath are ~75 MB of assets and are only needed to launch Minecraft,
+// not to exercise the Compose UI. scripts/build-android.sh --emulator sets it.
+val slimRuntime = providers.gradleProperty("fograin.slim").orNull
+    ?.toBooleanStrictOrNull() == true
 
 android {
     namespace = "com.fograin.launcher.runtime"
@@ -45,6 +52,17 @@ android {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
             version = "3.22.1"
+        }
+    }
+
+    sourceSets {
+        getByName("main") {
+            if (slimRuntime) {
+                // Detach the asset tree: the JRE archives and game jars never
+                // enter this APK. BundledRuntime then reports no packs, and
+                // the launcher UI stays fully usable.
+                assets.directories.clear()
+            }
         }
     }
 

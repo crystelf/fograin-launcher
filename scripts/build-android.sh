@@ -10,9 +10,14 @@
 #   - Android NDK r26 or newer (r27+ is recommended)
 #
 # Usage:
-#   ./scripts/build-android.sh                 # arm64-v8a + x86_64, release
-#   ./scripts/build-android.sh --debug         # faster build, larger .so
+#   ./scripts/build-android.sh                 # arm64-v8a, release (device)
+#   ./scripts/build-android.sh --debug         # faster build for local testing
 #   ./scripts/build-android.sh --abi arm64-v8a # one ABI only
+#   ./scripts/build-android.sh --emulator      # x86_64 debug, UI-only APK
+#
+# arm64-v8a is the only ABI the launcher ships. Apple-silicon emulators run
+# arm64-v8a images natively, so x86_64 is only needed on Intel hosts and is
+# opt-in through --emulator (or --abi x86_64).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -21,13 +26,24 @@ API_LEVEL="${ANDROID_API_LEVEL:-26}"
 PROFILE="release"
 CARGO_PROFILE_FLAG="--release"
 BASE_RUSTFLAGS="${RUSTFLAGS:-}"
-ABIS=("arm64-v8a" "x86_64")
+ABIS=("arm64-v8a")
+SLIM=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --debug)
       PROFILE="debug"
       CARGO_PROFILE_FLAG=""
+      shift
+      ;;
+    --emulator)
+      # A UI-only emulator build: x86_64 debug plus `-Pfograin.slim=true`, so
+      # Gradle skips the embedded JRE and the game classpath. The launcher
+      # itself still installs and runs.
+      PROFILE="debug"
+      CARGO_PROFILE_FLAG=""
+      ABIS=("x86_64")
+      SLIM=1
       shift
       ;;
     --abi)
@@ -101,6 +117,23 @@ if [[ ! -d "$TOOLCHAIN" ]]; then
   exit 1
 fi
 
+# A cross-built JNI library is never edited in place, so incremental state only
+# costs several GB per ABI. Line tables keep logcat symbolication while
+# avoiding the full-DWARF debug .so.
+if [[ "$PROFILE" == "debug" ]]; then
+  export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-line-tables-only}"
+fi
+export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
+
+TASK="assembleDebug"
+if [[ "$PROFILE" == "release" ]]; then
+  TASK="assembleRelease"
+fi
+GRADLE_EXTRA=()
+if [[ "$SLIM" == "1" ]]; then
+  GRADLE_EXTRA+=("-Pfograin.slim=true")
+fi
+
 target_for_abi() {
   case "$1" in
     arm64-v8a) printf '%s\n' "aarch64-linux-android" ;;
@@ -168,4 +201,14 @@ for abi in "${ABIS[@]}"; do
 done
 
 echo "Done. Rebuild the APK with:"
-echo "  ANDROID_HOME=\"$SDK\" ./apps/compose/gradlew -p apps/compose :android:assembleDebug"
+for abi in "${ABIS[@]}"; do
+  printf '  ANDROID_HOME="%s" ./apps/compose/gradlew -p apps/compose :android:%s -Pfograin.abi=%s' \
+    "$SDK" "$TASK" "$abi"
+  if [[ ${#GRADLE_EXTRA[@]} -gt 0 ]]; then
+    printf ' %s' "${GRADLE_EXTRA[@]}"
+  fi
+  printf '\n'
+done
+if [[ "$SLIM" == "1" ]]; then
+  echo "Slim emulator APK: no bundled JRE/game classpath, so in-game launch is unavailable."
+fi

@@ -54,10 +54,15 @@ cargo test --workspace
 ./scripts/build-jni-desktop.sh
 ./apps/compose/gradlew -p apps/compose :desktop:run
 
-# Android
+# Android：默认只构建 arm64-v8a（Apple 芯片模拟器直接运行 arm64 镜像）
 ./scripts/fetch-android-runtime-deps.sh --abi arm64-v8a
-./scripts/build-android.sh --abi arm64-v8a
+./scripts/build-android.sh --debug --abi arm64-v8a
 ./apps/compose/gradlew -p apps/compose :android:assembleDebug -Pfograin.abi=arm64-v8a
+
+# Intel 主机上的 x86_64 模拟器：UI-only 轻量包，不含内置 JRE 与游戏 classpath
+./scripts/build-android.sh --emulator
+./apps/compose/gradlew -p apps/compose :android:assembleDebug \
+  -Pfograin.abi=x86_64 -Pfograin.slim=true
 ```
 
 测试：`./apps/compose/gradlew -p apps/compose :shared:desktopTest :desktop:test`。

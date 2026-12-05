@@ -43,13 +43,15 @@ android {
         versionName = fograinVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // Stage the JNI library with scripts/build-android.sh.
+        // Stage the JNI library with scripts/build-android.sh. arm64-v8a is
+        // the shipping ABI and the one an Apple-silicon emulator runs; x86_64
+        // is opt-in for Intel hosts (`-Pfograin.abi=x86_64`).
         val requestedAbis = providers.gradleProperty("fograin.abi").orNull
             ?.split(',')
             ?.map(String::trim)
             ?.filter(String::isNotEmpty)
         ndk {
-            abiFilters += requestedAbis ?: listOf("arm64-v8a", "x86_64")
+            abiFilters += requestedAbis ?: listOf("arm64-v8a")
         }
     }
 

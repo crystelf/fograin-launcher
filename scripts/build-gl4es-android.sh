@@ -8,7 +8,7 @@
 # GL. It is a build-time patch, so the Minecraft jar is never modified.
 #
 # Usage:
-#   ./scripts/build-gl4es-android.sh                 # arm64-v8a + x86_64
+#   ./scripts/build-gl4es-android.sh                 # arm64-v8a
 #   ./scripts/build-gl4es-android.sh --abi arm64-v8a
 #   GL4ES_PROXY=https://ghfast.top/https://github.com ./scripts/build-gl4es-android.sh
 set -euo pipefail
@@ -28,11 +28,11 @@ JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --abi) ABIS+=("${2:?--abi requires a value}"); shift 2 ;;
-    -h|--help) sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-[[ ${#ABIS[@]} -eq 0 ]] && ABIS=("arm64-v8a" "x86_64")
+[[ ${#ABIS[@]} -eq 0 ]] && ABIS=("arm64-v8a")
 
 if [[ -n "${ANDROID_HOME:-}" ]]; then SDK="$ANDROID_HOME"
 elif [[ -n "${ANDROID_SDK_ROOT:-}" ]]; then SDK="$ANDROID_SDK_ROOT"

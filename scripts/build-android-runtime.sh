@@ -8,7 +8,7 @@
 # actionable message before Gradle prints a wall of CMake output.
 #
 # Usage:
-#   ./scripts/build-android-runtime.sh                    # both ABIs, release
+#   ./scripts/build-android-runtime.sh                    # default ABI (arm64-v8a), release
 #   ./scripts/build-android-runtime.sh --debug            # faster build
 #   ./scripts/build-android-runtime.sh --abi arm64-v8a    # one ABI
 set -euo pipefail
@@ -35,7 +35,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
