@@ -149,10 +149,19 @@ class GameActivity : ComponentActivity() {
         // renderer before Compose creates HWUI's display.
         val initialPlan = plan
         if (initialPlan != null && initialPlan.platform == "android") {
-            // Only the wrapper renderers need early mapping. The Zink shim
-            // must load inside the game JVM: its constructor reads
-            // `FOGRAIN_EGL_LIB`, which is part of the plan environment.
-            val rendererLibrary = initialPlan.env["FOGRAIN_GL_LIB"]
+            // Krypton needs SPIRV-Cross before its shader translation starts.
+            if (initialPlan.renderer == "krypton") {
+                PojavBridge.preloadRenderer(
+                    File(applicationInfo.nativeLibraryDir, "libspirv-cross-c-shared.so").absolutePath,
+                )
+            }
+            // GL4ES initializes EGL in an unsafe constructor; load it after
+            // the context exists instead of preloading it here.
+            val rendererLibrary = if (initialPlan.renderer == "gl4es") {
+                null
+            } else {
+                initialPlan.env["FOGRAIN_GL_LIB"]
+            }
             if (rendererLibrary != null) {
                 val path = File(applicationInfo.nativeLibraryDir, rendererLibrary).absolutePath
                 if (!PojavBridge.preloadRenderer(path)) {
