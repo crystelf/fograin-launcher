@@ -1,0 +1,52 @@
+name: Runtime packs
+
+# Java runtime packs that the Android app can download. They live in a
+# dedicated `runtime-packs` release so the in-app index URL stays stable across
+# normal app releases (including prereleases, where `releases/latest` does not
+# point at the prerelease).
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - runtime-packs
+
+permissions:
+  contents: write
+
+jobs:
+  packs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache the pinned FoldCraftLauncher APK
+        uses: actions/cache@v4
+        with:
+          path: apps/compose/android-runtime/libs/lwjgl/FCL-1.3.4.9-arm64-v8a.apk
+          key: fcl-apk-1.3.4.9-arm64-v8a
+
+      - name: Build the runtime packs
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ./scripts/package-android-jre.sh --major 21 \
+            --output dist/jre21-arm64.zip
+          ./scripts/package-android-jre.sh --major 17 \
+            --output dist/jre17-arm64.zip
+          ./scripts/build-runtime-index.sh --out dist \
+            --base-url "${{ github.server_url }}/${{ github.repository }}/releases/download/runtime-packs"
+          sha256sum dist/*.zip > dist/SHA256SUMS.txt
+          cat dist/android-runtime-index.json
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: runtime-packs
+          name: Fograin runtime packs
+          prerelease: true
+          body: |
+            Android Java runtime packs used by the launcher's
+            "Download runtime" action.
+          files: dist/*
+          fail_on_unmatched_files: true

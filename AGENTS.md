@@ -23,7 +23,7 @@ Fograin Launcher (雾雨启动器) is a Minecraft: Java Edition launcher.
   `bindings/fg-ffi-jni`, which wraps the C ABI in `bindings/fg-ffi`. Every call
   is a JSON envelope, decoded with `kotlinx.serialization`.
 - **Targets:** Windows 10+ (x64), macOS (Apple silicon), Linux (x64, GTK 3 +
-  OpenGL), Android 8.0+ (API 26, `arm64-v8a` and `x86_64`). No iOS and no web.
+  OpenGL), Android 8.0+ (API 26, release APK is `arm64-v8a`). No iOS and no web.
 - **License:** GPL-3.0-only. New dependencies must be license-compatible.
 
 Data lives under `$FOGRAIN_HOME` when set, otherwise the platform data directory
@@ -205,8 +205,9 @@ skipping this step silently runs stale core code.
 
 ```bash
 export ANDROID_HOME=~/Library/Android/sdk      # macOS example; local.properties also works
-./scripts/build-android.sh                     # --debug, --abi arm64-v8a, --api 26
-./apps/compose/gradlew -p apps/compose :android:assembleDebug
+./scripts/fetch-android-runtime-deps.sh --abi arm64-v8a   # JRE 21, Krypton, Mesa, LWJGL
+./scripts/build-android.sh --abi arm64-v8a                # --debug, --api 26
+./apps/compose/gradlew -p apps/compose :android:assembleDebug -Pfograin.abi=arm64-v8a
 adb install -r apps/compose/android/build/outputs/apk/debug/android-debug.apk
 ```
 
