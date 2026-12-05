@@ -37,16 +37,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 /**
- * Composition root of the in-game surface.
- *
- * Layers, bottom to top: the `TextureView` owned by the game JVM, the single
- * pointer router, the drawn controls, the virtual cursor, HUD, menu ball,
- * drawers, chat, log, dialogs, and the launch screen while the JVM boots.
- *
- * The router is fed by one `pointerInput` handler rather than each control, so
- * every pointer has exactly one owner (control, look, or two-finger scroll).
- * Physical mouse/keyboard events are handled by [com.fograin.launcher.GameActivity]
- * before they reach Compose.
+ * Composition root of the in-game surface: game view, controls, HUD and
+ * drawers. One `pointerInput` handler feeds [GameInputRouter].
  */
 @Composable
 fun GameOverlay(
@@ -55,6 +47,7 @@ fun GameOverlay(
     router: GameInputRouter,
     instanceName: String,
     versionLine: String,
+    loaderKind: String,
     onSurfaceAvailable: (AndroidSurface) -> Unit,
     onSurfaceSizeChanged: (Int, Int) -> Unit,
     onSurfaceDestroyed: () -> Unit,
@@ -182,6 +175,7 @@ fun GameOverlay(
                 versionLine = versionLine,
                 stage = ui.stage,
                 onExit = ui::requestExit,
+                loaderKind = loaderKind,
             )
         }
 
@@ -293,6 +287,10 @@ private fun GameSurface(
                         height: Int,
                     ) {
                         currentAvailable(AndroidSurface(surface))
+                        // The first layout may be the activity's launch
+                        // orientation; report its size so the host waits for
+                        // the landscape window before starting the JVM.
+                        currentSizeChanged(width, height)
                     }
 
                     override fun onSurfaceTextureSizeChanged(

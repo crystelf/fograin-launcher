@@ -115,11 +115,11 @@ fn renderer_libraries(renderer: &str) -> (&'static str, &'static str) {
         // Zink exposes desktop GL through Mesa's EGL. LWJGL resolves the GL
         // entry points through the tiny glX shim, which forwards to Mesa's
         // `eglGetProcAddress`.
-        // Every renderer goes through the local-only GL shim. LWJGL would
-        // otherwise `dlopen` Krypton with RTLD_GLOBAL and let its statically
-        // linked libc++ interpose HWUI's C++ runtime in the same process.
         "zink" => ("libfograin_glshim.so", "libEGL_mesa.so"),
-        _ => ("libfograin_glshim.so", "libEGL.so"),
+        // Pojav owns the EGL context; LWJGL loads the wrapper directly so
+        // `GLCapabilities` sees the renderer.
+        "gl4es" => ("libgl4es.so", "libEGL.so"),
+        _ => ("libng_gl4es.so", "libEGL.so"),
     }
 }
 
@@ -141,6 +141,11 @@ pub fn renderer_environment(
     let renderer = normalize_renderer(renderer);
     let mut env = BTreeMap::new();
     env.insert("FOGRAIN_RENDERER".to_string(), renderer.to_string());
+    // Pojav renderer selection and native directory lookup.
+    env.insert(
+        "POJAV_NATIVEDIR".to_string(),
+        native_library_dir.display().to_string(),
+    );
     match renderer {
         "gl4es" => {
             // Fograin's GLFW backend creates a GLES3 context; GL4ES' ES3
@@ -155,6 +160,8 @@ pub fn renderer_environment(
             env.insert("LIBGL_NOERROR".to_string(), "1".to_string());
             env.insert("FOGRAIN_EGL_LIB".to_string(), "libEGL.so".to_string());
             env.insert("FOGRAIN_GL_LIB".to_string(), "libgl4es.so".to_string());
+            env.insert("POJAV_RENDERER".to_string(), "opengles3".to_string());
+            env.insert("POJAVEXEC_EGL".to_string(), "libEGL.so".to_string());
         }
         "zink" => {
             // Mesa's kopper/Zink EGL needs a Vulkan ICD. The APK ships Turnip
@@ -195,6 +202,14 @@ pub fn renderer_environment(
             // Zink's GLR is loaded from the APK native directory; the EGL
             // shim (`libfograin_glshim`) reads the same value.
             env.insert("FOGRAIN_EGL_LIB".to_string(), "libEGL_mesa.so".to_string());
+            // `opengles3_desktopgl*` makes Pojav bind `EGL_OPENGL_API` and
+            // create a desktop-GL context on Mesa's EGL (the kopper path);
+            // the GL entry points come from the glX shim.
+            env.insert(
+                "POJAV_RENDERER".to_string(),
+                "opengles3_desktopgl_zink_kopper".to_string(),
+            );
+            env.insert("POJAVEXEC_EGL".to_string(), "libEGL_mesa.so".to_string());
             env.insert(
                 "DRIVER_PATH".to_string(),
                 native_library_dir.display().to_string(),
@@ -216,6 +231,8 @@ pub fn renderer_environment(
             env.insert("LIBGL_NOERROR".to_string(), "1".to_string());
             env.insert("FOGRAIN_EGL_LIB".to_string(), "libEGL.so".to_string());
             env.insert("FOGRAIN_GL_LIB".to_string(), "libng_gl4es.so".to_string());
+            env.insert("POJAV_RENDERER".to_string(), "opengles3".to_string());
+            env.insert("POJAVEXEC_EGL".to_string(), "libEGL.so".to_string());
         }
     }
     env
@@ -707,6 +724,14 @@ impl LaunchPlan {
                         && !argument.starts_with("-Dorg.lwjgl.librarypath=")
                         && !argument.starts_with("-Dorg.lwjgl.opengl.libname=")
                         && !argument.starts_with("-Dorg.lwjgl.egl.libname=")
+                        // The version JSON points these at the native
+                        // directory, which is read-only on Android. They come
+                        // after our overrides in the final argv, so remove
+                        // them here instead of relying on last-wins.
+                        && !argument.starts_with("-Djna.tmpdir=")
+                        && !argument.starts_with("-Djava.io.tmpdir=")
+                        && !argument.starts_with("-Dorg.lwjgl.system.SharedLibraryExtractPath=")
+                        && !argument.starts_with("-Dio.netty.native.workdir=")
                 });
                 let (gl_library, egl_library) = renderer_libraries(&android.renderer);
                 // `System.loadLibrary` (used by the javaagent and by JNA)
@@ -735,6 +760,11 @@ impl LaunchPlan {
                 let _ = std::fs::create_dir_all(&temporary);
                 jvm_args.push(format!("-Djava.io.tmpdir={}", temporary.display()));
                 jvm_args.push(format!("-Djna.tmpdir={}", temporary.display()));
+                jvm_args.push(format!(
+                    "-Dorg.lwjgl.system.SharedLibraryExtractPath={}",
+                    temporary.display()
+                ));
+                jvm_args.push(format!("-Dio.netty.native.workdir={}", temporary.display()));
 
                 env.extend(renderer_environment(
                     &android.renderer,
@@ -2718,6 +2748,18 @@ mod tests {
         assert!(plan.jvm_library.as_ref().is_some_and(|path| path.is_file()));
         assert!(plan.jli_library.is_some());
         assert_eq!(plan.renderer.as_deref(), Some("krypton"));
+        assert_eq!(
+            plan.env.get("POJAV_RENDERER").map(String::as_str),
+            Some("opengles3")
+        );
+        assert_eq!(
+            plan.env.get("POJAVEXEC_EGL").map(String::as_str),
+            Some("libEGL.so")
+        );
+        assert_eq!(
+            plan.env.get("POJAV_NATIVEDIR").map(String::as_str),
+            Some(plan.natives_dir.to_string_lossy().as_ref())
+        );
         assert!(
             plan.classpath
                 .iter()
@@ -2734,11 +2776,26 @@ mod tests {
         assert!(joined.contains("-Dos.name=Linux"));
         assert!(joined.contains("-Dos.version=Android-34"));
         assert!(joined.contains("-Djava.awt.headless=true"));
-        assert!(joined.contains("-Dorg.lwjgl.opengl.libname=libfograin_glshim.so"));
+        assert!(joined.contains("-Dorg.lwjgl.opengl.libname=libng_gl4es.so"));
         assert!(joined.contains("-Dorg.lwjgl.egl.libname=libEGL.so"));
         assert!(joined.contains("-Dorg.lwjgl.vulkan.libname=libvulkan.so"));
         assert!(joined.contains("-Dglfwstub.initEgl=false"));
         assert!(joined.contains("-Duser.home="));
+        let temporary = plan.game_dir.join("tmp");
+        assert!(joined.contains(&format!("-Djna.tmpdir={}", temporary.display())));
+        assert!(joined.contains(&format!("-Djava.io.tmpdir={}", temporary.display())));
+        assert!(joined.contains(&format!(
+            "-Dorg.lwjgl.system.SharedLibraryExtractPath={}",
+            temporary.display()
+        )));
+        assert!(joined.contains(&format!(
+            "-Dio.netty.native.workdir={}",
+            temporary.display()
+        )));
+        assert!(
+            !joined.contains(&format!("-Djna.tmpdir={}", plan.natives_dir.display())),
+            "the read-only native directory must not win over the game temp directory"
+        );
         assert!(joined.contains(&format!(
             "-Djava.library.path={}",
             plan.natives_dir.display()

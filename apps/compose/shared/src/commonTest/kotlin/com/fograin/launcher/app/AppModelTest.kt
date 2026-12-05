@@ -788,6 +788,7 @@ class AppModelTest {
         val request = host.requests.single()
         assertEquals("offline-steve", request.accountId)
         assertEquals(installed.id, request.instanceId)
+        assertEquals("fabric", request.loaderKind)
     }
 
     @Test

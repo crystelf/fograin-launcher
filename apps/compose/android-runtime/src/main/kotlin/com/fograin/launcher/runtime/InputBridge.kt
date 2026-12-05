@@ -1,21 +1,10 @@
 package com.fograin.launcher.runtime
 
 /**
- * Producer side of the native input queue.
- *
- * The game JVM drains this queue from its own `glfwPollEvents`; the overlay in
- * the `:game` process only enqueues. Keys use GLFW key codes, mouse buttons use
- * GLFW button indexes and characters are Unicode code points.
- *
- * All calls are cheap and lock-protected; they must not be made before the game
- * has created its window (the native bridge drops them and reports
- * [isReady] `false` until then).
+ * ART-side input queue for Pojav. Events use GLFW codes; the native bridge
+ * drops them until the game installs its callbacks.
  */
 object InputBridge {
-    init {
-        RuntimeNative.ensureLoaded()
-    }
-
     /** GLFW key/mouse actions. */
     const val ACTION_RELEASE = 0
     const val ACTION_PRESS = 1
@@ -26,58 +15,108 @@ object InputBridge {
     const val CURSOR_HIDDEN = 0x00034002
     const val CURSOR_DISABLED = 0x00034003
 
-    @JvmStatic
-    external fun sendKey(key: Int, scancode: Int, action: Int, mods: Int)
+    private val heldKeys = LinkedHashSet<Int>()
+    private val heldButtons = LinkedHashSet<Int>()
 
-    @JvmStatic
-    external fun sendChar(codepoint: Int, mods: Int)
+    @Volatile
+    private var cursorX = 0f
 
-    @JvmStatic
-    external fun sendMouseButton(button: Int, action: Int, mods: Int)
+    @Volatile
+    private var cursorY = 0f
+
+    @Volatile
+    private var windowWidth = 0
+
+    @Volatile
+    private var windowHeight = 0
+
+    fun sendKey(key: Int, scancode: Int, action: Int, mods: Int) {
+        synchronized(heldKeys) {
+            when (action) {
+                ACTION_PRESS -> heldKeys.add(key)
+                ACTION_RELEASE -> heldKeys.remove(key)
+            }
+        }
+        PojavBridge.nativeSendKey(key, scancode, action, mods)
+    }
+
+    /** Forwards one Unicode code point as GLFW UTF-16 unit(s). */
+    fun sendChar(codepoint: Int, mods: Int) {
+        val chars = if (codepoint > 0xFFFF) {
+            Character.toChars(codepoint)
+        } else {
+            charArrayOf(codepoint.toChar())
+        }
+        for (value in chars) {
+            PojavBridge.nativeSendCharMods(value, mods)
+            PojavBridge.nativeSendChar(value)
+        }
+    }
+
+    fun sendMouseButton(button: Int, action: Int, mods: Int) {
+        synchronized(heldButtons) {
+            when (action) {
+                ACTION_PRESS -> heldButtons.add(button)
+                ACTION_RELEASE -> heldButtons.remove(button)
+            }
+        }
+        PojavBridge.nativeSendMouseButton(button, action, mods)
+    }
 
     /** Places the virtual cursor at a window-pixel position (menu mode). */
-    @JvmStatic
-    external fun setCursorPos(x: Float, y: Float)
+    fun setCursorPos(x: Float, y: Float) {
+        cursorX = x
+        cursorY = y
+        PojavBridge.nativeSendCursorPos(x, y)
+    }
 
-    /**
-     * Moves the virtual cursor by a delta and queues a cursor callback.
-     *
-     * In look mode the same entry point accumulates the view delta; the
-     * native bridge switches on the game's cursor mode.
-     */
-    @JvmStatic
-    external fun addLookDelta(dx: Float, dy: Float)
+    /** Moves the virtual cursor by a delta (camera look). */
+    fun addLookDelta(dx: Float, dy: Float) {
+        val currentX = if (cursorX == 0f && cursorY == 0f) {
+            // Start from the window centre: GLFW reports the last cursor
+            // position, and starting at (0, 0) would snap the camera.
+            (windowWidth / 2f).also { cursorX = it }
+        } else {
+            cursorX
+        }
+        val currentY = if (cursorY == 0f) (windowHeight / 2f).also { cursorY = it } else cursorY
+        setCursorPos(currentX + dx, currentY + dy)
+    }
 
-    @JvmStatic
-    external fun sendScroll(x: Float, y: Float)
+    fun sendScroll(x: Float, y: Float) {
+        PojavBridge.nativeSendScroll(x.toDouble(), y.toDouble())
+    }
 
     /** Queues key-up/mouse-up for everything held, then clears the state. */
-    @JvmStatic
-    external fun releaseAll()
+    fun releaseAll() {
+        val keys = synchronized(heldKeys) { heldKeys.toList().also { heldKeys.clear() } }
+        for (key in keys) {
+            PojavBridge.nativeSendKey(key, 0, ACTION_RELEASE, 0)
+        }
+        val buttons = synchronized(heldButtons) { heldButtons.toList().also { heldButtons.clear() } }
+        for (button in buttons) {
+            PojavBridge.nativeSendMouseButton(button, ACTION_RELEASE, 0)
+        }
+    }
 
-    /**
-     * Tells the bridge the physical surface size. Used to clamp the menu cursor
-     * and to center it on first use; not a substitute for the game's own
-     * framebuffer-size handling.
-     */
-    @JvmStatic
-    external fun setWindowSize(width: Int, height: Int)
+    /** Sends the physical surface size to the bridge. */
+    fun setWindowSize(width: Int, height: Int) {
+        windowWidth = width
+        windowHeight = height
+        PojavBridge.nativeSendScreenSize(width, height)
+    }
 
-    @JvmStatic
-    external fun cursorMode(): Int
+    fun cursorMode(): Int =
+        if (PojavBridge.isGrabbing()) CURSOR_DISABLED else CURSOR_NORMAL
 
-    @JvmStatic
-    external fun cursorX(): Float
+    fun cursorX(): Float = cursorX
 
-    @JvmStatic
-    external fun cursorY(): Float
+    fun cursorY(): Float = cursorY
 
-    @JvmStatic
-    external fun isReady(): Boolean
+    fun isReady(): Boolean = PojavBridge.isInputReady()
 
-    /** Frames presented by `glfwSwapBuffers`; feed the HUD sampler. */
-    @JvmStatic
-    external fun frameCount(): Long
+    /** Frames presented by `pojavSwapBuffers`; feed the HUD sampler. */
+    fun frameCount(): Long = PojavBridge.frameCount()
 
     /** Convenience wrapper for a complete key press/release pair. */
     fun tapKey(key: Int, mods: Int = 0) {

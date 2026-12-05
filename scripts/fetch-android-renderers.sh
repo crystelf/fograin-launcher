@@ -58,7 +58,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 # Krypton (NG-GL4ES) and its shader translator.
 # Mesa's EGL/GL dispatch plus the Zink Gallium driver.
-# Turnip (freedreno Vulkan) and the loader hook used by Mesa to find it.
+# Turnip (freedreno Vulkan); the linker hook is built from the Pojav sources.
 LIBS_TO_STAGE=(
   libng_gl4es.so
   libspirv-cross-c-shared.so
@@ -66,8 +66,6 @@ LIBS_TO_STAGE=(
   libglapi.so
   libzink_dri.so
   libvulkan_freedreno.so
-  liblinkerhook.so
-  libandroidnsbypass.so
   libVkLayer_khronos_timeline_semaphore.so
 )
 

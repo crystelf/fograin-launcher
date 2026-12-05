@@ -261,6 +261,80 @@ class GameInputRouterTest {
     }
 
     @Test
+    fun movementPadTapPressesItsDirectionWithoutDragging() {
+        val f = Fixture()
+        val move = f.bounds("move")
+        val up = Offset(move.center.x, move.top + move.height * 0.12f)
+        val w = GlfwKeys.key(GlfwKeys.NAME_W) ?: error("W is not mapped")
+
+        f.router.onDown(1, up)
+        assertTrue(f.router.directions["move"]?.up == true)
+        assertEquals(listOf(w to true), f.sink.keys)
+
+        f.router.onUp(1, up)
+        assertEquals(listOf(w to true, w to false), f.sink.keys)
+        assertTrue(f.router.directions["move"]?.up != true)
+    }
+
+    @Test
+    fun movementPadTapNearTheInnerEdgeStillWalks() {
+        val f = Fixture()
+        val move = f.bounds("move")
+        val innerEdge = Offset(
+            move.center.x,
+            move.top + move.height * ControlLayoutResolver.CAP_FRACTION - 1f,
+        )
+        val w = GlfwKeys.key(GlfwKeys.NAME_W) ?: error("W is not mapped")
+
+        f.router.onDown(1, innerEdge)
+        assertTrue(f.router.directions["move"]?.up == true)
+        assertEquals(listOf(w to true), f.sink.keys)
+
+        f.router.onUp(1, innerEdge)
+        assertEquals(w to false, f.sink.keys.last())
+    }
+
+    @Test
+    fun movementPadDiagonalPressesAndReleasesBothAxes() {
+        val f = Fixture()
+        val move = f.bounds("move")
+        val upRight = Offset(
+            move.right - move.width * 0.10f,
+            move.top + move.height * 0.10f,
+        )
+        val w = GlfwKeys.key(GlfwKeys.NAME_W) ?: error("W is not mapped")
+        val d = GlfwKeys.key(GlfwKeys.NAME_D) ?: error("D is not mapped")
+
+        f.router.onDown(1, upRight)
+        assertTrue(f.router.directions["move"]?.up == true)
+        assertTrue(f.router.directions["move"]?.right == true)
+        assertEquals(setOf(w, d), f.sink.keys.filter { it.second }.map { it.first }.toSet())
+
+        f.router.onUp(1, upRight)
+        assertTrue(f.sink.keys.filter { !it.second }.map { it.first }.toSet().containsAll(setOf(w, d)))
+        assertTrue(f.router.directions["move"]?.up != true)
+    }
+
+    @Test
+    fun movementPadSlidesBetweenDirectionsWithoutLifting() {
+        val f = Fixture()
+        val move = f.bounds("move")
+        val left = Offset(move.left + move.width * 0.12f, move.center.y)
+        val right = Offset(move.right - move.width * 0.12f, move.center.y)
+        val a = GlfwKeys.key(GlfwKeys.NAME_A) ?: error("A is not mapped")
+        val d = GlfwKeys.key(GlfwKeys.NAME_D) ?: error("D is not mapped")
+
+        f.router.onDown(1, left)
+        assertEquals(listOf(a to true), f.sink.keys)
+        f.router.onMove(1, right)
+        assertEquals(listOf(a to true, a to false, d to true), f.sink.keys)
+        assertTrue(f.router.directions["move"]?.right == true)
+
+        f.router.onUp(1, right)
+        assertEquals(d to false, f.sink.keys.last())
+    }
+
+    @Test
     fun jumpPressesAndReleasesSpace() {
         val f = Fixture()
         val jump = f.bounds("jump")

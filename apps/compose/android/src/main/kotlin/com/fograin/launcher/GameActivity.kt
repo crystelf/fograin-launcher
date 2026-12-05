@@ -42,8 +42,8 @@ import com.fograin.launcher.platform.CoreSessionResult
 import com.fograin.launcher.resources.Res
 import com.fograin.launcher.resources.game_log_share
 import com.fograin.launcher.resources.game_log_share_failed
-import com.fograin.launcher.runtime.GraphicsBridge
 import com.fograin.launcher.runtime.InputBridge
+import com.fograin.launcher.runtime.PojavBridge
 import com.fograin.launcher.settings.AppLanguage
 import com.fograin.launcher.settings.ThemeMode
 import com.fograin.launcher.ui.locale.AppLocale
@@ -51,7 +51,10 @@ import com.fograin.launcher.ui.theme.FograinTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.jetbrains.compose.resources.ExperimentalResourceApi
@@ -60,22 +63,8 @@ import org.jetbrains.compose.resources.stringResource
 import java.io.File
 
 /**
- * Full-screen game surface, hosted in its own `:game` process.
- *
- * The process boundary is deliberate: a `System.exit`, native crash or OOM in
- * the embedded JVM kills only this process, while the launcher (and its
- * downloads, tasks and settings) keeps running. The activity reads the plan
- * file written by `AndroidGameHost`, deletes it, and writes
- * `game-session-result.json` before finishing.
- *
- * Since M3 this activity also owns the input surface: touch pointers go through
- * one router into the native queue, physical keyboards/mice are translated
- * here, and the overlay exposes touch controls, drawers, chat and the log.
- *
- * Since M3.5 every `TextureView` surface is republished through a native slot.
- * When the view loses its surface (rotation, split screen, folding) the game
- * drops only its `EGLSurface`; the `EGLContext` and the running world survive
- * and the next surface is bound on the game thread.
+ * Full-screen game activity in the `:game` process, so a game crash cannot
+ * take the launcher down. Surface and input lifecycle live in [PojavBridge].
  */
 @OptIn(ExperimentalResourceApi::class)
 class GameActivity : ComponentActivity() {
@@ -95,9 +84,13 @@ class GameActivity : ComponentActivity() {
     private var finished = false
     private var startedAtMs = 0L
     private var runtimeStarted = false
-    private var publishedWindow = 0L
+    private var surfacePublished = false
+    private var surfaceWidth = 0
+    private var surfaceHeight = 0
+    private var startJob: Job? = null
     private var instanceName = ""
     private var versionLine = ""
+    private var loaderKind = "vanilla"
 
     private var lastMouseX = 0f
     private var lastMouseY = 0f
@@ -148,15 +141,28 @@ class GameActivity : ComponentActivity() {
             intent.getStringExtra(EXTRA_PLAN_PATH),
         )
         plan = envelope?.plan
-        // Krypton initializes EGL in its library constructor. Load it before
-        // Compose/HWUI creates its own EGL context; loading it later leaves
-        // HWUI's display in a destroyed state on API 35.
-        if (plan?.renderer == "krypton") {
-            runCatching { System.loadLibrary("ng_gl4es") }
-                .onFailure { Log.w("GameActivity", "Krypton preload failed", it) }
+        // Pojav's backend owns the game surface and input queue. The bridge
+        // must be loaded in this VM before the surface arrives so its
+        // `JNI_OnLoad` can register the ART-side natives.
+        PojavBridge.install(this)
+        // Krypton/GL4ES initialize EGL in their constructors, so map the
+        // renderer before Compose creates HWUI's display.
+        val initialPlan = plan
+        if (initialPlan != null && initialPlan.platform == "android") {
+            // Only the wrapper renderers need early mapping. The Zink shim
+            // must load inside the game JVM: its constructor reads
+            // `FOGRAIN_EGL_LIB`, which is part of the plan environment.
+            val rendererLibrary = initialPlan.env["FOGRAIN_GL_LIB"]
+            if (rendererLibrary != null) {
+                val path = File(applicationInfo.nativeLibraryDir, rendererLibrary).absolutePath
+                if (!PojavBridge.preloadRenderer(path)) {
+                    Log.w("GameActivity", "renderer preload failed: $path")
+                }
+            }
         }
         instanceName = intent.getStringExtra(EXTRA_INSTANCE_NAME).orEmpty()
         versionLine = intent.getStringExtra(EXTRA_VERSION_LINE).orEmpty()
+        loaderKind = intent.getStringExtra(EXTRA_LOADER_KIND).orEmpty().ifBlank { "vanilla" }
         val seed = GameSettings.fromCore(envelope?.android)
         val accent = intent.getStringExtra(EXTRA_ACCENT) ?: "auto"
         val language = AppLanguage.fromWire(intent.getStringExtra(EXTRA_LANGUAGE))
@@ -212,6 +218,7 @@ class GameActivity : ComponentActivity() {
                         router = router,
                         instanceName = instanceName,
                         versionLine = versionLine,
+                        loaderKind = loaderKind,
                         onSurfaceAvailable = ::onSurfaceAvailable,
                         onSurfaceSizeChanged = ::onSurfaceSizeChanged,
                         onSurfaceDestroyed = ::onSurfaceDestroyed,
@@ -229,28 +236,30 @@ class GameActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Starts the embedded JVM once.
-     *
-     * The current surface has already been published to the native slot; the
-     * game's GLFW shim takes it and creates its own EGL window surface. The
-     * splash renderer must not own an EGL context for the same surface, so
-     * game plans skip the splash entirely.
-     */
+    /** Starts the embedded JVM once the game surface is published. */
     private fun startRuntime() {
         if (runtimeStarted) return
+        startJob = null
         val current = plan ?: return
         val game = isGamePlan
-        if (game && publishedWindow == 0L) return
+        if (game && !surfacePublished) return
         val env = HashMap(current.env)
-        if (game) {
-            // The surface slot is the authoritative hand-off; the variable is
-            // the fallback for a legacy shell and for debugging.
-            env["FOGRAIN_NATIVE_WINDOW"] = publishedWindow.toString()
-        }
+        // JNA, LWJGL and Netty extract helper libraries at runtime. The game
+        // directory is on external storage, and Android's linker namespace
+        // cannot dlopen a library from there. Use the app's private files
+        // directory instead; these options come last and replace the versions
+        // the plan inherited from the version JSON.
+        val privateTmp = File(filesDir, "game/tmp").apply { mkdirs() }
+        val privateTmpPath = privateTmp.absolutePath
+        val jvmArgs = current.jvmArgs + listOf(
+            "-Djava.io.tmpdir=$privateTmpPath",
+            "-Djna.tmpdir=$privateTmpPath",
+            "-Dorg.lwjgl.system.SharedLibraryExtractPath=$privateTmpPath",
+            "-Dio.netty.native.workdir=$privateTmpPath",
+        )
         runtimeStarted = true
         runtime.start(
-            plan = current.copy(env = env),
+            plan = current.copy(env = env, jvmArgs = jvmArgs),
             listener = object : GameRuntime.Listener {
                 override fun onStage(stage: String) {
                     runOnUiThread { ui.stage = stage }
@@ -275,9 +284,8 @@ class GameActivity : ComponentActivity() {
                 }
             },
         )
-        // Readiness for a game is the first GLFW poll, not the JVM thread
-        // starting: `GameOverlay` polls `InputBridge.isReady()` and shows the
-        // controls once the game installed its callbacks.
+        // Readiness is the first GLFW poll; the overlay polls
+        // `InputBridge.isReady()` before showing controls.
     }
 
     private fun onSurfaceAvailable(surface: Surface) {
@@ -286,36 +294,53 @@ class GameActivity : ComponentActivity() {
             return
         }
         if (!publishSurface(surface)) return
-        if (!runtimeStarted) {
+        maybeStartRuntime()
+    }
+
+    /** Waits for a stable landscape surface before starting the JVM. */
+    private fun maybeStartRuntime() {
+        if (runtimeStarted) return
+        if (!isGamePlan) {
             startRuntime()
+            return
+        }
+        if (!surfacePublished || surfaceWidth <= 0 || surfaceHeight <= 0) return
+        if (surfaceWidth <= surfaceHeight) return
+        if (startJob?.isActive == true) return
+        // System bars and the display cutout settle after the orientation
+        // change. Krypton caches the framebuffer size when the context is
+        // created; starting on that transient size leaves its first FBO
+        // incomplete on some Adreno drivers. Wait for a quiet layout pass.
+        startJob = scope.launch {
+            delay(SURFACE_SETTLE_MS)
+            if (!runtimeStarted) startRuntime()
         }
     }
 
-    /**
-     * Hands the current `TextureView` surface to the game's GLFW thread.
-     *
-     * The native slot owns the window afterwards, so this method never keeps a
-     * handle to release. A new surface arriving while the JVM runs is consumed
-     * by the game's next `glfwPollEvents`, which rebinds its EGL surface and
-     * keeps the GL context (and the world) alive.
-     */
+    /** Publishes a `TextureView` surface to the Pojav bridge. */
     private fun publishSurface(surface: Surface): Boolean {
-        val handle = GraphicsBridge.acquireWindow(surface)
-        if (handle == 0L) {
-            ui.fail(
-                "error.game.graphics_unavailable",
-                "ANativeWindow_fromSurface returned NULL",
-            )
-            return false
+        runCatching { PojavBridge.setupBridgeWindow(surface) }
+            .onFailure {
+                ui.fail("error.game.graphics_unavailable", it.message)
+                return false
+            }
+        surfacePublished = true
+        if (surfaceWidth > 0 && surfaceHeight > 0) {
+            InputBridge.setWindowSize(surfaceWidth, surfaceHeight)
         }
-        publishedWindow = handle
-        GraphicsBridge.publishWindow(handle, 0, 0)
         return true
     }
 
     private fun onSurfaceSizeChanged(width: Int, height: Int) {
-        if (!isGamePlan || publishedWindow == 0L || width <= 0 || height <= 0) return
-        GraphicsBridge.publishSurfaceSize(width, height)
+        if (!isGamePlan || width <= 0 || height <= 0) return
+        surfaceWidth = width
+        surfaceHeight = height
+        InputBridge.setWindowSize(width, height)
+        if (!runtimeStarted) {
+            startJob?.cancel()
+            startJob = null
+        }
+        maybeStartRuntime()
     }
 
     private fun onSurfaceDestroyed() {
@@ -325,8 +350,13 @@ class GameActivity : ComponentActivity() {
         }
         // Tell the game thread to drop its EGL surface. The context stays, so
         // the next publication resumes rendering without restarting the JVM.
-        publishedWindow = 0L
-        GraphicsBridge.publishWindow(0, 0, 0)
+        surfacePublished = false
+        surfaceWidth = 0
+        surfaceHeight = 0
+        startJob?.cancel()
+        startJob = null
+        runCatching { PojavBridge.releaseBridgeWindow() }
+            .onFailure { Log.w("GameActivity", "releaseBridgeWindow failed", it) }
         android.util.Log.i("GameActivity", "game surface destroyed; waiting for a new one")
     }
 
@@ -603,10 +633,10 @@ class GameActivity : ComponentActivity() {
 
     override fun onDestroy() {
         splash.stop()
-        // Releases a window published after the last poll; a consumed window
-        // is owned (and released) by the game's GLFW backend.
-        GraphicsBridge.clearWindow()
-        publishedWindow = 0L
+        // Pojav owns the published window; release it if the activity is
+        // destroyed before `surfaceDestroyed` arrives.
+        runCatching { PojavBridge.releaseBridgeWindow() }
+        surfacePublished = false
         releasePointerCapture()
         // `JvmGameRuntime.stop` waits for the result to be delivered before it
         // kills `:game`; calling it here (not before `finish()`) keeps the
@@ -705,8 +735,8 @@ class GameActivity : ComponentActivity() {
         finished = true
         ui.cancelExit()
         splash.stop()
-        GraphicsBridge.clearWindow()
-        publishedWindow = 0L
+        runCatching { PojavBridge.releaseBridgeWindow() }
+        surfacePublished = false
         val instanceId = intent.getStringExtra(EXTRA_INSTANCE_ID)
             ?: plan?.instanceId
             ?: ""
@@ -740,6 +770,7 @@ class GameActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val SURFACE_SETTLE_MS = 700L
         const val EXTRA_PLAN_PATH = "com.fograin.launcher.extra.PLAN_PATH"
         const val EXTRA_PLAN_JSON = "com.fograin.launcher.extra.PLAN_JSON"
         const val EXTRA_INSTANCE_ID = "com.fograin.launcher.extra.INSTANCE_ID"
@@ -748,6 +779,7 @@ class GameActivity : ComponentActivity() {
         const val EXTRA_LANGUAGE = "com.fograin.launcher.extra.LANGUAGE"
         const val EXTRA_INSTANCE_NAME = "com.fograin.launcher.extra.INSTANCE_NAME"
         const val EXTRA_VERSION_LINE = "com.fograin.launcher.extra.VERSION_LINE"
+        const val EXTRA_LOADER_KIND = "com.fograin.launcher.extra.LOADER_KIND"
         const val ACTION_STOP = "com.fograin.launcher.action.STOP_GAME"
         private const val PLAN_FILE = "game-plan.json"
         private const val RESULT_FILE = "game-session-result.json"

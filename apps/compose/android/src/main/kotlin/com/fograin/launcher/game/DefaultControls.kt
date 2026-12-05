@@ -1,16 +1,8 @@
 package com.fograin.launcher.game
 
 /**
- * Built-in touch layout for landscape phones.
- *
- * The cluster mirrors the familiar Android launcher arrangement: movement
- * stick bottom-left, jump bottom-right, the left mouse key beside jump, the
- * right mouse key above it, sneak below it, and the menu shortcuts along the
- * top-left edge. Attack/use keys follow the finger so mining and placing can
- * be aimed without lifting them.
- *
- * Labels are localization keys: the drawing layer shows the bound key on the
- * cap and uses the key for `contentDescription`.
+ * Built-in landscape touch layout: movement pad bottom-left, action keys
+ * bottom-right and menu shortcuts top-left.
  */
 object DefaultControls {
 

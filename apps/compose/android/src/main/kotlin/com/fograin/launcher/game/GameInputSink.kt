@@ -2,13 +2,7 @@ package com.fograin.launcher.game
 
 import com.fograin.launcher.runtime.InputBridge
 
-/**
- * Everything [GameInputRouter] may do to the running game.
- *
- * The router stays free of Android/JNI types so its gesture state machine can
- * be unit tested on the JVM; the production implementation is
- * [NativeGameInputSink].
- */
+/** Everything [GameInputRouter] may do to the running game. */
 interface GameInputSink {
     fun key(key: Int, pressed: Boolean, mods: Int = 0)
     fun mouse(button: Int, pressed: Boolean)
@@ -22,7 +16,7 @@ interface GameInputSink {
     fun releaseAll()
 }
 
-/** Forwards control events to the native queue in `libfograin_runtime`. */
+/** Forwards control events to Pojav's native input queue. */
 class NativeGameInputSink(
     private val onChat: () -> Unit,
     private val onMenu: () -> Unit,

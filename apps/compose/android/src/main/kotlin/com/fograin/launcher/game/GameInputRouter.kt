@@ -5,27 +5,8 @@ import androidx.compose.ui.geometry.Offset
 import kotlin.math.abs
 
 /**
- * Pointer state machine for the in-game touch layer.
- *
- * One router owns every finger on screen. Controls are hit-tested here instead
- * of each cap using its own gesture detector, so multi-touch (stick + jump +
- * camera) has exactly one owner per pointer.
- *
- * Behavior follows the game's cursor mode, not a user-visible mode:
- *
- * | Gesture | Pointer captured (playing) | Cursor released (menu) |
- * | --- | --- | --- |
- * | drag | turn the camera | move the cursor to the finger |
- * | tap | — | left click at the cursor |
- * | two-finger drag | scroll | scroll |
- *
- * Attack/use caps hold their mouse button; dragging past the touch slop turns
- * the camera while the button stays down. The movement stick, jump and sneak
- * caps only act while their finger is inside the cap.
- *
- * The class is free of Android/Compose UI dependencies apart from `Offset` and
- * observable maps, which makes the gesture rules unit-testable. All methods
- * must be called on the UI thread.
+ * Routes touch pointers to controls, camera look and scroll; one pointer has
+ * one owner. All methods run on the UI thread.
  */
 class GameInputRouter(
     private val sink: GameInputSink,
@@ -36,8 +17,8 @@ class GameInputRouter(
     /** Button/control pressed state, read by the visuals. */
     val pressed = mutableStateMapOf<String, Boolean>()
 
-    /** Joystick knob offset per control, read by the visuals. */
-    val knobs = mutableStateMapOf<String, Offset>()
+    /** Active direction per movement pad, read by the visuals. */
+    val directions = mutableStateMapOf<String, DirectionKeys>()
 
     /** Caps that stay pressed after a tap (sneak). */
     val toggled = mutableStateMapOf<String, Boolean>()
@@ -76,7 +57,10 @@ class GameInputRouter(
             pointers[id] = state
             pressed[hit.id] = true
             when (control) {
-                is ControlDirection -> knobs[hit.id] = Offset.Zero
+                // A pad acts from the first touch, not from the first move:
+                // tapping an arrow walks immediately, and sliding across the
+                // pad changes direction without lifting the finger.
+                is ControlDirection -> applyDirections(hit, position, state)
                 is ControlButton -> if (!control.toggle) {
                     executeActions(control.events.press, down = true, state.held)
                 }
@@ -110,7 +94,7 @@ class GameInputRouter(
         }
 
         // A second free finger turns the gesture into scrolling. Controls are
-        // deliberately untouched: stick + attack + a scroll gesture coexist.
+        // deliberately untouched: pad + attack + a scroll gesture coexist.
         beginScroll(id, position, freePointers)
     }
 
@@ -158,7 +142,7 @@ class GameInputRouter(
             Owner.SCROLL -> releaseScroll()
         }
         pressed.remove(state.control?.id)
-        state.control?.let { knobs.remove(it.id) }
+        state.control?.let { directions.remove(it.id) }
     }
 
     fun onCancel(id: Long) {
@@ -168,21 +152,18 @@ class GameInputRouter(
         }
         releaseHeld(state.held)
         pressed.remove(state.control?.id)
-        state.control?.let { knobs.remove(it.id) }
+        state.control?.let { directions.remove(it.id) }
         if (state.owner == Owner.SCROLL) releaseScroll()
     }
 
-    /**
-     * Releases every key/button held by the router and by the native queue.
-     * Called when a drawer opens, the activity pauses or focus is lost.
-     */
+    /** Releases every key/button held by the router and native queue. */
     fun releaseAll() {
         pointers.values.toList().forEach { state ->
             releaseHeld(state.held)
         }
         pointers.clear()
         pressed.clear()
-        knobs.clear()
+        directions.clear()
         toggleHeld.keys.toList().forEach { id ->
             val held = toggleHeld.remove(id) ?: return@forEach
             (control(id) as? ControlButton)?.let { control ->
@@ -196,7 +177,7 @@ class GameInputRouter(
         centerCursor()
     }
 
-    /** Places the virtual cursor in the middle of the surface. */
+    /** Centers the virtual cursor. */
     fun centerCursor() {
         if (viewportWidth <= 0f || viewportHeight <= 0f) return
         if (isCursorCaptured()) return
@@ -235,12 +216,7 @@ class GameInputRouter(
     private fun handleControlMove(state: PointerState, position: Offset, previous: Offset) {
         val hit = state.control ?: return
         when (val control = hit.control) {
-            is ControlDirection -> {
-                val knob = ControlLayoutResolver.knobOffset(control, hit.visual, position)
-                knobs[hit.id] = knob
-                val axes = ControlLayoutResolver.axes(control, hit.visual, position)
-                applyDirectionKeys(state, ControlLayoutResolver.directionKeys(axes))
-            }
+            is ControlDirection -> applyDirections(hit, position, state)
 
             is ControlButton -> {
                 if (control.pointerFollow && isCursorCaptured()) {
@@ -259,6 +235,20 @@ class GameInputRouter(
                     exitControl(state)
                 }
             }
+        }
+    }
+
+    /** Maps a finger on a movement pad to W/A/S/D, including diagonals. */
+    private fun applyDirections(hit: ResolvedControl, position: Offset, state: PointerState) {
+        val control = hit.control as? ControlDirection ?: return
+        applyDirectionKeys(
+            state,
+            ControlLayoutResolver.directionKeys(control, hit.visual, position),
+        )
+        // Pointer moves arrive at display rate; only publish a visual change
+        // when an axis actually crossed its threshold.
+        if (directions[hit.id] != state.directionKeys) {
+            directions[hit.id] = state.directionKeys
         }
     }
 

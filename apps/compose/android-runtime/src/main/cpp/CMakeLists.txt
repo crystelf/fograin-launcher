@@ -49,34 +49,6 @@ target_link_options(fograin_runtime PRIVATE
     -Wl,-z,max-page-size=16384
 )
 
-# ---------------------------------------------------------------------------
-# LWJGL Android GLFW backend.
-#
-# LWJGL's Java `GLFW` class resolves these exported C symbols. The window is
-# a logical window backed by the `ANativeWindow` handed over by `GameActivity`.
-# Input callbacks are drained from the runtime's queue on the game thread.
-# Upstream has no Android GLFW backend, so this small shim covers the entry
-# points 1.20.1 and the launcher use.
-# ---------------------------------------------------------------------------
-add_library(glfw SHARED
-    lwjgl/glfw.c
-    log/log.c
-)
-target_include_directories(glfw PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-# The input queue lives in `fograin_runtime` (loaded by ART). `libglfw` is
-# loaded by the game JVM from the same APK lib directory, so the DT_NEEDED
-# entry resolves in the app's linker namespace. Keeping one owner avoids two
-# queues with divergent key state.
-target_link_libraries(glfw fograin_runtime EGL GLESv2 dl log android)
-set_target_properties(glfw PROPERTIES
-    OUTPUT_NAME glfw
-    C_VISIBILITY_PRESET default
-)
-target_link_options(glfw PRIVATE
-    -Wl,--no-undefined
-    -Wl,-z,max-page-size=16384
-)
-
 # Mesa/Zink exposes desktop GL through EGL. LWJGL still expects a GLX-style
 # `glXGetProcAddress`, so this tiny library forwards the lookup to EGL. It is
 # only referenced by the Zink launch plan.
@@ -86,5 +58,57 @@ add_library(fograin_glshim SHARED
 target_link_libraries(fograin_glshim dl log)
 target_link_options(fograin_glshim PRIVATE
     -Wl,--no-undefined
+    -Wl,-z,max-page-size=16384
+)
+
+# ---------------------------------------------------------------------------
+# Pojav backend.
+#
+# The Android game JVM no longer owns a bespoke GLFW/EGL hand-off. `pojavexec`
+# is the PojavLauncher backend (LGPL-3.0) that runs in both VMs of the `:game`
+# process: the ART side publishes the `Surface`, forwards touch/key events and
+# (for Krypton/GL4ES) preloads the renderer into the global symbol scope; the
+# game JVM binds `org.lwjgl.glfw.GLFW` to the `pojav*` entry points and gets a
+# real EGL window surface plus the dequeue/pump input model Minecraft expects.
+#
+# Only the JNI class names and the lifecycle hardenings differ from upstream;
+# see pojav/README.md.
+# ---------------------------------------------------------------------------
+set(POJAV_DIR ${CMAKE_CURRENT_SOURCE_DIR}/pojav)
+
+add_library(pojavexec SHARED
+    ${POJAV_DIR}/bigcoreaffinity.c
+    ${POJAV_DIR}/egl_bridge.c
+    ${POJAV_DIR}/input_bridge_v3.c
+    ${POJAV_DIR}/stdio_is.c
+    ${POJAV_DIR}/utils.c
+    ${POJAV_DIR}/environ/environ.c
+    ${POJAV_DIR}/ctxbridges/egl_loader.c
+    ${POJAV_DIR}/ctxbridges/gl_bridge.c
+    ${POJAV_DIR}/ctxbridges/loader_dlopen.c
+    ${POJAV_DIR}/ctxbridges/osm_bridge.c
+    ${POJAV_DIR}/ctxbridges/osmesa_loader.c
+    ${POJAV_DIR}/ctxbridges/swap_interval_no_egl.c
+    ${POJAV_DIR}/jvm_hooks/emui_iterator_fix_hook.c
+    ${POJAV_DIR}/jvm_hooks/java_exec_hooks.c
+    ${POJAV_DIR}/jvm_hooks/lwjgl_dlopen_hook.c
+    ${POJAV_DIR}/driver_helper/nsbypass.c
+)
+target_include_directories(pojavexec PRIVATE ${POJAV_DIR})
+target_link_libraries(pojavexec android log dl EGL GLESv2)
+target_link_options(pojavexec PRIVATE
+    -Wl,--no-undefined
+    -Wl,-z,max-page-size=16384
+)
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    # Turnip loading and the linker-namespace bypass are ARM64-only; other
+    # ABIs compile the stubs in nsbypass.c.
+    target_compile_definitions(pojavexec PRIVATE ADRENO_POSSIBLE)
+endif()
+
+add_library(linkerhook SHARED ${POJAV_DIR}/driver_helper/hook.c)
+target_link_libraries(linkerhook dl android log)
+target_link_options(linkerhook PRIVATE
+    -Wl,-z,global
     -Wl,-z,max-page-size=16384
 )

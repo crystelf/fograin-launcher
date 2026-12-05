@@ -17,16 +17,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.SportsEsports
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,21 +37,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fograin.launcher.generated.FograinTokens
+import com.fograin.launcher.model.LoaderKind
 import com.fograin.launcher.resources.Res
 import com.fograin.launcher.resources.game_launch_cancel
 import com.fograin.launcher.resources.game_stage_graphics
 import com.fograin.launcher.resources.game_stage_jvm
 import com.fograin.launcher.resources.game_stage_plan
 import com.fograin.launcher.resources.game_stage_running
+import com.fograin.launcher.ui.components.LoaderGlyph
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Opaque launch screen over the game surface.
- *
- * The embedded JVM takes a few seconds to boot before Minecraft draws its own
- * window. A quiet, centered status with one moving progress line tells the
- * player the launch is alive without turning the wait into a dashboard; the
- * only action is leaving the launch.
+ * Opaque launch status shown while the embedded JVM boots.
  */
 @Composable
 fun GameLaunchScreen(
@@ -66,6 +57,7 @@ fun GameLaunchScreen(
     stage: String,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
+    loaderKind: String = "vanilla",
 ) {
     Box(
         modifier = modifier
@@ -103,20 +95,11 @@ fun GameLaunchScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Surface(
-                modifier = Modifier.size(64.dp),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.SportsEsports,
-                        contentDescription = null,
-                        modifier = Modifier.size(30.dp),
-                    )
-                }
-            }
+            // Same loader artwork as the instance card.
+            LoaderGlyph(
+                kind = LoaderKind.fromWire(loaderKind),
+                size = 72.dp,
+            )
             Spacer(Modifier.height(FograinTokens.Space.s6))
             Text(
                 text = instanceName.ifBlank { "Minecraft" },

@@ -4,26 +4,8 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * On-screen control layout.
- *
- * Schema 2 stores sizes and margins in density-independent pixels instead of
- * fractions of the screen. A 64 dp jump key is the same physical size on a
- * phone and on a tablet, and an edge anchor keeps the right-hand cluster
- * aligned no matter how wide the window is.
- *
- * Every control is anchored to one corner of the safe area:
- *
- * ```text
- * TOP_LEFT      x →, y ↓          TOP_RIGHT       ← x, y ↓
- * BOTTOM_LEFT   x →, y ↑          BOTTOM_RIGHT    ← x, y ↑
- * ```
- *
- * [Control.x] and [Control.y] are the margin from the anchored edges, [width]
- * and [height] are the control's own size, all in dp.
- *
- * The model is versioned (`schema`) so an editor can migrate layouts: older
- * schemas are replaced by the built-in layout on load (group visibility is
- * preserved by the store).
+ * On-screen control layout in dp, anchored to a corner of the safe area.
+ * `schema` versions the format for future editors.
  */
 @Serializable
 data class ControlLayout(
@@ -166,10 +148,7 @@ data class ControlButton(
     override val labelKey: String? = null,
     /** Tap toggles the bound key instead of pressing it only while held. */
     val toggle: Boolean = false,
-    /**
-     * Dragging past the touch slop turns the camera while the bound mouse
-     * button stays held, so mining or placing can be aimed in one gesture.
-     */
+    /** Turns the camera when dragging with the button held. */
     val pointerFollow: Boolean = false,
 ) : Control() {
     override fun withBounds(x: Int, y: Int, w: Int, h: Int): Control =
@@ -190,7 +169,7 @@ data class ControlDirection(
     override val events: ControlEvents = ControlEvents(),
     override val label: String = "",
     override val labelKey: String? = null,
-    /** Dead zone as a percentage of the stick radius. */
+    /** Dead zone as a percentage of the pad's radius. */
     val deadZone: Int = 12,
 ) : Control() {
     override fun withBounds(x: Int, y: Int, w: Int, h: Int): Control =

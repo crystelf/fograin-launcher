@@ -14,6 +14,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -22,9 +28,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -52,13 +57,8 @@ import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
 /**
- * Draws the on-screen controls. This layer is purely visual: the single
- * pointer router in [GameInputRouter] owns hit testing, so a button never
- * fights the look gesture for a pointer.
- *
- * Caps show the key they press (`SPACE`, `SHIFT`, `E`, …) instead of a
- * translated verb, which keeps the surface language-neutral and readable while
- * looking at the game. The localized purpose is still the accessibility label.
+ * Draws the on-screen controls; hit testing lives in [GameInputRouter].
+ * Caps show the bound key so the layer stays language-neutral.
  */
 @Composable
 fun GameControlLayer(
@@ -81,7 +81,7 @@ fun GameControlLayer(
                 ) {
                     when (val control = resolved.control) {
                         is ControlButton -> GameKey(control, resolved.id, router)
-                        is ControlDirection -> GameStick(control, resolved.id, router)
+                        is ControlDirection -> GameDirectionPad(control, resolved.id, router)
                     }
                 }
             }
@@ -183,102 +183,103 @@ private fun GameKey(control: ControlButton, id: String, router: GameInputRouter)
 }
 
 @Composable
-private fun GameStick(control: ControlDirection, id: String, router: GameInputRouter) {
-    val pressed = router.pressed[id] == true
-    val knob = router.knobs[id] ?: androidx.compose.ui.geometry.Offset.Zero
+private fun GameDirectionPad(control: ControlDirection, id: String, router: GameInputRouter) {
+    val keys = router.directions[id] ?: DirectionKeys()
     val description = controlDescription(control)
-    val density = LocalDensity.current.density
-    val knobSize = 0.42f
-    Surface(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .semantics { contentDescription = description },
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = if (pressed) 0.34f else 0.22f),
-        border = BorderStroke(
-            1.dp,
-            if (pressed) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-            } else {
-                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.30f)
-            },
-        ),
     ) {
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center,
-        ) {
-            // 42 % of the stick reads as a thumb without hiding the travel
-            // range; it is measured from the resolved control size.
-            Box(
-                modifier = Modifier
-                    .offsetPx(knob.x, knob.y)
-                    .size(minOf(maxWidth, maxHeight) * knobSize)
-                    .clip(CircleShape)
-                    .background(
-                        MaterialTheme.colorScheme.onSurface.copy(
-                            alpha = if (pressed) 0.46f else 0.26f,
-                        ),
-                    ),
-            )
-            val travel = minOf(maxWidth, maxHeight)
-            val hintColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-            val activeColor = MaterialTheme.colorScheme.primary
-            val deadZone = 6.dp.value * density
-            val up = knob.y < -deadZone
-            val down = knob.y > deadZone
-            val left = knob.x < -deadZone
-            val right = knob.x > deadZone
-            StickLetter(
-                text = "W",
-                active = up,
-                color = if (up) activeColor else hintColor,
-                size = travel,
-                alignment = Alignment.TopCenter,
-            )
-            StickLetter(
-                text = "S",
-                active = down,
-                color = if (down) activeColor else hintColor,
-                size = travel,
-                alignment = Alignment.BottomCenter,
-            )
-            StickLetter(
-                text = "A",
-                active = left,
-                color = if (left) activeColor else hintColor,
-                size = travel,
-                alignment = Alignment.CenterStart,
-            )
-            StickLetter(
-                text = "D",
-                active = right,
-                color = if (right) activeColor else hintColor,
-                size = travel,
-                alignment = Alignment.CenterEnd,
-            )
-        }
+        // Four caps form one D-pad and share a single pointer target.
+        val extent = minOf(maxWidth, maxHeight)
+        val cap = extent * ControlLayoutResolver.CAP_FRACTION
+        DirectionCap(
+            icon = Icons.Filled.KeyboardArrowUp,
+            active = keys.up,
+            size = cap,
+            alignment = Alignment.TopCenter,
+        )
+        DirectionCap(
+            icon = Icons.Filled.KeyboardArrowDown,
+            active = keys.down,
+            size = cap,
+            alignment = Alignment.BottomCenter,
+        )
+        DirectionCap(
+            icon = Icons.Filled.ChevronLeft,
+            active = keys.left,
+            size = cap,
+            alignment = Alignment.CenterStart,
+        )
+        DirectionCap(
+            icon = Icons.Filled.ChevronRight,
+            active = keys.right,
+            size = cap,
+            alignment = Alignment.CenterEnd,
+        )
     }
 }
 
+/** One arrow cap of the movement pad, styled like the action keycaps. */
 @Composable
-private fun BoxScope.StickLetter(
-    text: String,
+private fun BoxScope.DirectionCap(
+    icon: ImageVector,
     active: Boolean,
-    color: Color,
     size: Dp,
     alignment: Alignment,
 ) {
-    Text(
-        text = text,
-        color = color,
-        fontFamily = FontFamily.Monospace,
-        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-        fontSize = if (size >= 120.dp) 11.sp else 9.sp,
+    val scale by animateFloatAsState(
+        targetValue = if (active) 0.94f else 1f,
+        animationSpec = tween(90),
+        label = "direction-cap-scale",
+    )
+    val fill by animateColorAsState(
+        targetValue = MaterialTheme.colorScheme.surface.copy(
+            alpha = if (active) 0.82f else 0.40f,
+        ),
+        animationSpec = tween(110),
+        label = "direction-cap-fill",
+    )
+    val stroke by animateColorAsState(
+        targetValue = if (active) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.95f)
+        } else {
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.30f)
+        },
+        animationSpec = tween(110),
+        label = "direction-cap-stroke",
+    )
+    val tint by animateColorAsState(
+        targetValue = if (active) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f)
+        },
+        animationSpec = tween(110),
+        label = "direction-cap-tint",
+    )
+    Surface(
         modifier = Modifier
             .align(alignment)
-            .padding(FograinTokens.Space.s4),
-    )
+            .size(size)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        shape = RoundedCornerShape(FograinTokens.Radius.control),
+        color = fill,
+        border = BorderStroke(1.dp, stroke),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(size * 0.52f),
+            )
+        }
+    }
 }
 
 /** Pixel offset without a dp rounding step; layout math is already in pixels. */

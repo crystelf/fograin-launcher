@@ -211,6 +211,7 @@ class AndroidGameHost(
             putExtra(GameActivity.EXTRA_LANGUAGE, launcherSettings?.language ?: "system")
             putExtra(GameActivity.EXTRA_INSTANCE_NAME, request.instanceName)
             putExtra(GameActivity.EXTRA_VERSION_LINE, request.versionLine)
+            putExtra(GameActivity.EXTRA_LOADER_KIND, request.loaderKind)
         }
         val attached = launcher
         if (attached != null) {
@@ -397,25 +398,28 @@ class AndroidGameHost(
         }
     }
 
-    /**
-     * Copies the bundled Android LWJGL jars out of the APK assets once.
-     *
-     * `launch.plan` runs in the launcher process, so this is the only place
-     * that can enumerate the `filesDir/game-classpath` directory it forwards.
-     */
+    /** Copies the bundled game jars from assets into `filesDir/game-classpath`. */
     private fun seedGameClasspath() {
         val target = File(context.filesDir, CLASSPATH_DIR).apply { mkdirs() }
-        val names = context.assets.list(ASSET_CLASSPATH_DIR) ?: return
+        val names = context.assets.list(ASSET_CLASSPATH_DIR)?.toList().orEmpty()
+        // Jars change between releases; a revision marker forces a clean copy.
+        val stamp = File(target, CLASSPATH_REVISION_FILE)
+        if (stamp.isFile && stamp.readText().trim() == CLASSPATH_REVISION.toString()) {
+            return
+        }
+        target.listFiles()
+            ?.filter { it.isFile && it.extension.equals("jar", ignoreCase = true) }
+            ?.forEach { it.delete() }
         for (name in names) {
             if (!name.endsWith(".jar", ignoreCase = true)) continue
             val output = File(target, name)
-            if (output.isFile && output.length() > 0L) continue
             runCatching {
                 context.assets.open("$ASSET_CLASSPATH_DIR/$name").use { input ->
                     output.outputStream().use { stream -> input.copyTo(stream) }
                 }
             }
         }
+        stamp.writeText(CLASSPATH_REVISION.toString())
     }
 
     /** Jars the runtime pack/user installed for the embedded JVM. */
@@ -449,6 +453,9 @@ class AndroidGameHost(
         const val CLASSPATH_DIR = "game-classpath"
         /** Bundled Android LWJGL jars (`android-runtime` assets). */
         private const val ASSET_CLASSPATH_DIR = "runtime/game-classpath"
+        /** Bump when the bundled game jars change. */
+        private const val CLASSPATH_REVISION = 4
+        private const val CLASSPATH_REVISION_FILE = ".classpath-revision"
         const val STAGE_PLAN = "game.stage.plan"
         const val STAGE_JVM = "game.stage.jvm"
         private const val TAG = "AndroidGameHost"

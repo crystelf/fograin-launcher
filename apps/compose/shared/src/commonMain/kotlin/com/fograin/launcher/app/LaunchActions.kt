@@ -65,6 +65,7 @@ class LaunchActions(private val model: AppModel) {
                         accountId = accountId,
                         instanceName = instance.name,
                         versionLine = instance.versionLine,
+                        loaderKind = instance.loader.name.lowercase(),
                     ),
                 )
                 // Keep the spinner until `game.started` (desktop) or

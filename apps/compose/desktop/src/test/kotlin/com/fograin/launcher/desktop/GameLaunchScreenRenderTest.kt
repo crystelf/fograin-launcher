@@ -44,6 +44,7 @@ class GameLaunchScreenRenderTest {
                     versionLine = "1.20.1 · Fabric 0.16.9",
                     stage = "game.stage.jvm",
                     onExit = {},
+                    loaderKind = "fabric",
                 )
             }
         }

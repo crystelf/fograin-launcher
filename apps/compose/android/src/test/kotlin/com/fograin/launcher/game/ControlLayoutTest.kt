@@ -3,9 +3,9 @@ package com.fograin.launcher.game
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import kotlinx.serialization.json.Json
-import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -178,12 +178,42 @@ class ControlLayoutTest {
     }
 
     @Test
-    fun knobOffsetIsClampedToTheRadius() {
-        val control = ControlDirection(id = "move", x = 0, y = 0, w = 500, h = 500)
+    fun padPositionMapsToOneAxisOrADiagonal() {
+        val control = ControlDirection(id = "move", x = 0, y = 0, w = 500, h = 500, deadZone = 20)
         val bounds = Rect(0f, 0f, 400f, 400f)
-        val knob = ControlLayoutResolver.knobOffset(control, bounds, Offset(1000f, 200f))
-        assertTrue(abs(knob.x - 200f) < 0.01f)
-        assertTrue(abs(knob.y) < 0.01f)
+
+        val right = ControlLayoutResolver.directionKeys(control, bounds, Offset(400f, 200f))
+        assertTrue(right.right)
+        assertFalse(right.up || right.down || right.left)
+
+        val upRight = ControlLayoutResolver.directionKeys(control, bounds, Offset(380f, 20f))
+        assertTrue(upRight.up && upRight.right)
+
+        val centre = ControlLayoutResolver.directionKeys(control, bounds, Offset(200f, 200f))
+        assertFalse(centre.up || centre.down || centre.left || centre.right)
+    }
+
+    @Test
+    fun capTouchWinsOverTheRadialDeadZone() {
+        val control = ControlDirection(id = "move", x = 0, y = 0, w = 500, h = 500, deadZone = 20)
+        val bounds = Rect(0f, 0f, 400f, 400f)
+        val cap = 400f * ControlLayoutResolver.CAP_FRACTION
+
+        // The inner edge of the up cap is inside the radial dead zone; tapping
+        // the visible button must still press W.
+        val keys = ControlLayoutResolver.directionKeys(
+            control,
+            bounds,
+            Offset(bounds.center.x, cap - 1f),
+        )
+        assertTrue(keys.up)
+        assertFalse(keys.down || keys.left || keys.right)
+
+        val centre = ControlLayoutResolver.directionKeys(control, bounds, bounds.center)
+        assertFalse(centre.up || centre.down || centre.left || centre.right)
+
+        val diagonal = ControlLayoutResolver.directionKeys(control, bounds, Offset(399f, 1f))
+        assertTrue(diagonal.up && diagonal.right)
     }
 
     @Test

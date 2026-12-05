@@ -92,35 +92,34 @@ unzip -o -q "$merged" org/lwjgl/opengl/GLCapabilities.class -d "$tmp/caps"
 jar uf "$LIBS/jars/lwjgl-opengl-$LWJGL_VERSION.jar" \
   -C "$tmp/caps" org/lwjgl/opengl/GLCapabilities.class
 
-echo "==> building the PojavRendererInit no-op"
-mkdir -p "$tmp/stub/org/lwjgl/opengl" "$tmp/stub-classes"
-cat > "$tmp/stub/org/lwjgl/opengl/PojavRendererInit.java" <<'JAVA'
-package org.lwjgl.opengl;
+echo "==> building the Pojav GLFW bridge"
+# Pojav replaces LWJGL's `GLFW` class with a Java implementation whose native
+# half is `libpojavexec.so`. The jar must sort before `lwjgl-glfw` on the game
+# classpath so its `GLFW` wins; `fograin-pojav-glfw.jar` does.
+ANDROID_JAR="$(ls -d "$ANDROID_HOME"/platforms/android-* 2>/dev/null | sort -V | tail -1)/android.jar"
+[[ -f "$ANDROID_JAR" ]] || { echo "android.jar not found under $ANDROID_HOME/platforms" >&2; exit 1; }
+POJAV_SRC="$ROOT/apps/compose/android-runtime/src/main/pojav-java"
+POJAV_CLASSES="$tmp/pojav-classes"
+mkdir -p "$POJAV_CLASSES"
+mapfile_sources=()
+while IFS= read -r source; do mapfile_sources+=("$source"); done < <(find "$POJAV_SRC" -name '*.java')
+javac --release 17 \
+  -cp "$ANDROID_JAR:$LIBS/jars/lwjgl-$LWJGL_VERSION.jar:$LIBS/jars/lwjgl-glfw-$LWJGL_VERSION.jar:$LIBS/jars/lwjgl-opengl-$LWJGL_VERSION.jar" \
+  -d "$POJAV_CLASSES" "${mapfile_sources[@]}"
+jar cf "$LIBS/jars/fograin-pojav-glfw.jar" -C "$POJAV_CLASSES" .
+rm -f "$ASSETS/fograin-lwjgl-bridge.jar"
 
-import org.lwjgl.system.FunctionProvider;
-
-/**
- * ABI shim for the FCL-patched {@code GLCapabilities}.
- *
- * FCL's build calls this hook to give GL4ES its surface dimensions. Fograin's
- * GLFW backend installs the same callback natively on make-current, so the
- * Java side is intentionally a no-op.
- */
-public final class PojavRendererInit {
-    private PojavRendererInit() {
-    }
-
-    public static void onCreateCapabilities(FunctionProvider provider) {
-        // See org.lwjgl.glfw.GLFW's GL4ES hook in the runtime CMake project.
-    }
-}
-JAVA
-javac --release 17 -cp "$LIBS/jars/lwjgl-$LWJGL_VERSION.jar" \
-  -d "$tmp/stub-classes" "$tmp/stub/org/lwjgl/opengl/PojavRendererInit.java"
-jar cf "$LIBS/jars/fograin-lwjgl-bridge.jar" -C "$tmp/stub-classes" .
+echo "==> building the Pojav framebuffer probe"
+PROBE_CLASSES="$tmp/probe-classes"
+mkdir -p "$PROBE_CLASSES"
+javac --release 17 \
+  -cp "$LIBS/jars/fograin-pojav-glfw.jar:$LIBS/jars/lwjgl-$LWJGL_VERSION.jar:$LIBS/jars/lwjgl-opengl-$LWJGL_VERSION.jar:$LIBS/jars/lwjgl-glfw-$LWJGL_VERSION.jar" \
+  -d "$PROBE_CLASSES" "$ROOT/apps/compose/android-runtime/src/main/pojav-probe/PojavProbe.java"
+jar cf "$LIBS/jars/pojav-probe.jar" -C "$PROBE_CLASSES" .
+cp "$LIBS/jars/pojav-probe.jar" "$ROOT/apps/compose/android/src/androidTest/assets/"
 
 echo "==> staging game classpath"
-cp "$LIBS/jars/"*.jar "$ASSETS/"
+cp "$LIBS/jars/lwjgl-"*.jar "$LIBS/jars/fograin-pojav-glfw.jar" "$ASSETS/"
 mkdir -p "$ASSETS/../licenses"
 unzip -p "$APK" assets/licenses/lwjgl_license.txt > "$ASSETS/../licenses/lwjgl.txt" 2>/dev/null || true
 

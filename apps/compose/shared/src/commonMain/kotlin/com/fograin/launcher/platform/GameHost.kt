@@ -66,6 +66,8 @@ data class GameStartRequest(
     val instanceName: String = "",
     /** `1.21.1 · Fabric 0.16.9`, shown under the name while the JVM boots. */
     val versionLine: String = "",
+    /** Wire name of the instance loader (`fabric`, `neoforge`, …). */
+    val loaderKind: String = "vanilla",
 )
 
 /**

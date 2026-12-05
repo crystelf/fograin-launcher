@@ -49,3 +49,6 @@ apps/compose/android-runtime/src/main/assets/licenses/
 
 # Local release/test artifacts.
 dist/
+
+# Generated test fixtures (Pojav probe jar)
+apps/compose/android/src/androidTest/assets/*.jar
