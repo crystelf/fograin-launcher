@@ -4,6 +4,10 @@ pluginManagement {
     repositories {
         google()
         mavenCentral()
+        // Fallback for Maven Central rate limits (HTTP 429) on shared CI
+        // runners. Central stays first so local builds keep the canonical
+        // artifacts; the mirror is only consulted when it fails.
+        maven("https://repo.huaweicloud.com/repository/maven/")
         gradlePluginPortal()
     }
 }
@@ -13,6 +17,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven("https://repo.huaweicloud.com/repository/maven/")
     }
 }
 
