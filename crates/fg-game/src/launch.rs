@@ -8,7 +8,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs,
+    fmt, fs,
     io::Write as _,
     path::{Path, PathBuf},
     process::Stdio,
@@ -23,6 +23,7 @@ use fg_auth::AuthSession;
 use fg_core::{Error, ErrorKind, Result};
 use fg_java::{JavaArch, JavaRuntime};
 use fg_net::Url;
+use serde::Serialize;
 use sha1::{Digest, Sha1};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
@@ -36,7 +37,7 @@ use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 use crate::install::{LOG4J_FIX_FILE, LOG4J_FIX_XML, needs_log4j_fix};
 use crate::instance::Instance;
 use crate::layout::{Layout, write_atomic};
-use crate::rules::{Features, RuleContext};
+use crate::rules::{Features, LaunchPlatform, RuleContext};
 use crate::version::{AssetIndex, LibraryKind, ResolvedLibrary, ResolvedVersion};
 
 /// Default argument preview: `Fograin` appears in `-Dminecraft.launcher.brand`.
@@ -79,26 +80,384 @@ impl Default for LaunchOptions {
     }
 }
 
-/// A fully resolved command, ready to spawn or preview.
+/// Renderer ids the Android runtime implements (`[android] renderer`).
+///
+/// Only [`DEFAULT_ANDROID_RENDERER`] is exposed in 0.2.0; the other ids stay
+/// listed so their environment mapping remains documented for a later release.
+pub const ANDROID_RENDERERS: &[&str] = &["krypton", "gl4es", "zink"];
+
+pub use fg_core::DEFAULT_ANDROID_RENDERER;
+
+/// Normalizes a renderer id to the backend this release ships.
+///
+/// 0.2.0 exposes GL4ES only. Krypton and Zink stay implemented in
+/// [`renderer_environment`] but are hidden until they pass device validation,
+/// so every request is pinned here rather than merely defaulted. Re-enable a
+/// backend by matching on the id again after validating it.
+#[must_use]
+pub fn normalize_renderer(_value: &str) -> &'static str {
+    DEFAULT_ANDROID_RENDERER
+}
+
+/// Desktop GL library and EGL library names for a renderer.
+///
+/// LWJGL loads the OpenGL entry points from `org.lwjgl.opengl.libname` and EGL
+/// from `org.lwjgl.egl.libname`; the names must match the `.so` files the
+/// runtime dependency script installs.
+fn renderer_libraries(renderer: &str) -> (&'static str, &'static str) {
+    match normalize_renderer(renderer) {
+        // Zink exposes desktop GL through Mesa's EGL. LWJGL resolves the GL
+        // entry points through the tiny glX shim, which forwards to Mesa's
+        // `eglGetProcAddress`.
+        "zink" => ("libfograin_glshim.so", "libEGL_mesa.so"),
+        // Pojav owns the EGL context; LWJGL loads the wrapper directly so
+        // `GLCapabilities` sees the renderer.
+        "gl4es" => ("libgl4es.so", "libEGL.so"),
+        _ => ("libng_gl4es.so", "libEGL.so"),
+    }
+}
+
+/// Environment variables that select the renderer inside the embedded JVM.
+///
+/// 0.2.0 pins GL4ES, so the Krypton/Zink branches below are dormant but kept
+/// for when those backends are validated and exposed again; the variables are
+/// read by the GLFW/EGL stubs and never enter the cross-platform configuration.
+///
+/// `native_library_dir` and `game_dir` are Android paths the renderer needs
+/// (the Turnip ICD JSON and Mesa's shader cache); the function stays pure for
+/// tests by taking them as parameters.
+#[must_use]
+pub fn renderer_environment(
+    renderer: &str,
+    native_library_dir: &Path,
+    game_dir: &Path,
+) -> BTreeMap<String, String> {
+    let renderer = normalize_renderer(renderer);
+    let mut env = BTreeMap::new();
+    env.insert("FOGRAIN_RENDERER".to_string(), renderer.to_string());
+    // Pojav renderer selection and native directory lookup.
+    env.insert(
+        "POJAV_NATIVEDIR".to_string(),
+        native_library_dir.display().to_string(),
+    );
+    match renderer {
+        "gl4es" => {
+            // Fograin's GLFW backend creates a GLES3 context; GL4ES' ES3
+            // shader path is required for Minecraft 1.20's GLSL 150 shaders.
+            env.insert("LIBGL_ES".to_string(), "3".to_string());
+            env.insert("LIBGL_GL".to_string(), "31".to_string());
+            env.insert("LIBGL_MIPMAP".to_string(), "3".to_string());
+            env.insert("LIBGL_NORMALIZE".to_string(), "1".to_string());
+            // GLSL ES 3 rejects the int/float `min`/`max` overloads GL4ES
+            // injects for ES2; Minecraft's 1.20 shaders do not need them.
+            env.insert("LIBGL_NOINTOVLHACK".to_string(), "1".to_string());
+            env.insert("LIBGL_NOERROR".to_string(), "1".to_string());
+            env.insert("FOGRAIN_EGL_LIB".to_string(), "libEGL.so".to_string());
+            env.insert("FOGRAIN_GL_LIB".to_string(), "libgl4es.so".to_string());
+            env.insert("POJAV_RENDERER".to_string(), "opengles3".to_string());
+            env.insert("POJAVEXEC_EGL".to_string(), "libEGL.so".to_string());
+        }
+        "zink" => {
+            // Mesa's kopper/Zink EGL needs a Vulkan ICD. The APK ships Turnip
+            // and points the loader at it explicitly; the JSON lives in the
+            // writable game temp directory because the APK native directory
+            // is read-only.
+            let icd = game_dir.join("tmp").join("vulkan_freedreno.json");
+            let _ = std::fs::create_dir_all(game_dir.join("tmp"));
+            let json = format!(
+                "{{\"file_format_version\":\"1.0.0\",\"ICD\":{{\"library_path\":\"{}\",\"api_version\":\"1.3.0\"}}}}",
+                native_library_dir.join("libvulkan_freedreno.so").display()
+            );
+            if std::fs::write(&icd, json).is_ok() {
+                let icd = icd.display().to_string();
+                env.insert("VK_ICD_FILENAMES".to_string(), icd.clone());
+                env.insert("VK_DRIVER_FILES".to_string(), icd);
+            }
+            env.insert(
+                "MESA_LOADER_DRIVER_OVERRIDE".to_string(),
+                "zink".to_string(),
+            );
+            env.insert("GALLIUM_DRIVER".to_string(), "zink".to_string());
+            env.insert("MESA_GL_VERSION_OVERRIDE".to_string(), "4.6".to_string());
+            env.insert("MESA_GLSL_VERSION_OVERRIDE".to_string(), "460".to_string());
+            env.insert(
+                "MESA_GLSL_CACHE_DIR".to_string(),
+                game_dir.join("cache").display().to_string(),
+            );
+            env.insert("force_glsl_extensions_warn".to_string(), "true".to_string());
+            env.insert(
+                "allow_higher_compat_version".to_string(),
+                "true".to_string(),
+            );
+            env.insert(
+                "allow_glsl_extension_directive_midshader".to_string(),
+                "true".to_string(),
+            );
+            // Zink's GLR is loaded from the APK native directory; the EGL
+            // shim (`libfograin_glshim`) reads the same value.
+            env.insert("FOGRAIN_EGL_LIB".to_string(), "libEGL_mesa.so".to_string());
+            // `opengles3_desktopgl*` makes Pojav bind `EGL_OPENGL_API` and
+            // create a desktop-GL context on Mesa's EGL (the kopper path);
+            // the GL entry points come from the glX shim.
+            env.insert(
+                "POJAV_RENDERER".to_string(),
+                "opengles3_desktopgl_zink_kopper".to_string(),
+            );
+            env.insert("POJAVEXEC_EGL".to_string(), "libEGL_mesa.so".to_string());
+            env.insert(
+                "DRIVER_PATH".to_string(),
+                native_library_dir.display().to_string(),
+            );
+            env.insert(
+                "DRIVER_LIB".to_string(),
+                "libvulkan_freedreno.so".to_string(),
+            );
+        }
+        _ => {
+            // Krypton needs its SPIRV-Cross helper loaded through gl4es'
+            // `DLOPEN` hook, and the same ES3/normalization switches as the
+            // GL4ES build it descends from.
+            env.insert("LIBGL_USE_MC_COLOR".to_string(), "1".to_string());
+            env.insert("LIBGL_ES".to_string(), "3".to_string());
+            env.insert("LIBGL_GL".to_string(), "31".to_string());
+            env.insert("LIBGL_NORMALIZE".to_string(), "1".to_string());
+            env.insert("LIBGL_NOINTOVLHACK".to_string(), "1".to_string());
+            env.insert("LIBGL_NOERROR".to_string(), "1".to_string());
+            env.insert("FOGRAIN_EGL_LIB".to_string(), "libEGL.so".to_string());
+            env.insert("FOGRAIN_GL_LIB".to_string(), "libng_gl4es.so".to_string());
+            env.insert("POJAV_RENDERER".to_string(), "opengles3".to_string());
+            env.insert("POJAVEXEC_EGL".to_string(), "libEGL.so".to_string());
+        }
+    }
+    env
+}
+
+/// Everything the Android host needs that `instance.toml` cannot describe.
+///
+/// The Rust core still resolves the version, libraries and account; only the
+/// execution model differs (embedded JVM instead of a `java` child).
 #[derive(Debug, Clone)]
+pub struct AndroidLaunchOptions {
+    /// Device ABI; selects rules and the runtime pack.
+    pub arch: JavaArch,
+    /// `Build.VERSION.SDK_INT`; `0` when the caller cannot read it.
+    pub api_level: u32,
+    /// `[android] renderer` id; normalized by [`normalize_renderer`].
+    pub renderer: String,
+    /// Extra classpath entries provided by `:android-runtime`
+    /// (`lwjgl-android.jar`, authlib-injector, …), in load order.
+    pub extra_classpath: Vec<PathBuf>,
+    /// Native library directory of the runtime (EGL/GLES/LWJGL stubs).
+    pub native_library_dir: PathBuf,
+    /// Runtime home (`lib/`, `release`, modules).
+    pub java_home: PathBuf,
+    /// `libjvm.so`; required because the JVM is embedded, not spawned.
+    pub jvm_library: PathBuf,
+    /// `libjli.so`; the native launcher falls back to JNI when absent.
+    pub jli_library: Option<PathBuf>,
+    /// Log file the native launcher appends to.
+    pub log_file: PathBuf,
+}
+
+impl AndroidLaunchOptions {
+    /// Rejects a plan that could only fail inside `dlopen`.
+    fn validate(&self) -> Result<()> {
+        if self.java_home.as_os_str().is_empty() || !self.java_home.is_dir() {
+            return Err(Error::with_detail(
+                ErrorKind::NotFound,
+                "error.launch.java_home",
+                self.java_home.display().to_string(),
+            ));
+        }
+        if self.jvm_library.as_os_str().is_empty() || !self.jvm_library.is_file() {
+            return Err(Error::with_detail(
+                ErrorKind::NotFound,
+                "error.launch.jvm_library",
+                self.jvm_library.display().to_string(),
+            ));
+        }
+        if !self.native_library_dir.is_dir() {
+            return Err(Error::with_detail(
+                ErrorKind::NotFound,
+                "error.launch.native_library",
+                self.native_library_dir.display().to_string(),
+            ));
+        }
+        if let Some(missing) = self.extra_classpath.iter().find(|path| !path.is_file()) {
+            return Err(Error::with_detail(
+                ErrorKind::NotFound,
+                "error.launch.incomplete",
+                format!("Android runtime jar: {}", missing.display()),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Which execution model a plan is built for.
+#[derive(Clone, Copy)]
+enum PlanTarget<'a> {
+    Desktop(&'a JavaRuntime),
+    Android(&'a AndroidLaunchOptions),
+}
+
+/// A fully resolved command, ready to spawn, hand to the embedded JVM or
+/// preview.
+///
+/// Desktop plans own a `program` and a complete `args` vector. Android plans
+/// leave `program` empty: the runtime module calls `JLI_Launch` with
+/// `jvm_args + main_class + game_args` inside the app process.
+#[derive(Clone)]
 pub struct LaunchPlan {
-    pub program: PathBuf,
+    /// Desktop process model or embedded Android runtime.
+    pub platform: LaunchPlatform,
+    pub instance_id: String,
+    /// Runtime home (`bin/java` on desktop, `lib/` on Android).
+    pub java_home: PathBuf,
+    /// Android: `lib/server/libjvm.so`.
+    pub jvm_library: Option<PathBuf>,
+    /// Android: `lib/libjli.so`.
+    pub jli_library: Option<PathBuf>,
+    /// Desktop: `bin/java`; `None` on Android.
+    pub program: Option<PathBuf>,
+    /// Exact process argv. On Android this is the argv `JLI_Launch` expects.
     pub args: Vec<String>,
+    /// JVM options before the main class; the Android host passes them to
+    /// `JLI_Launch` separately from [`LaunchPlan::game_args`].
+    pub jvm_args: Vec<String>,
+    pub main_class: String,
+    /// Game arguments after the main class.
+    pub game_args: Vec<String>,
     pub cwd: PathBuf,
     pub env: BTreeMap<String, String>,
-    pub main_class: String,
     pub classpath: Vec<PathBuf>,
     pub natives_dir: PathBuf,
     pub game_dir: PathBuf,
+    pub assets_dir: PathBuf,
     pub asset_index: Option<String>,
     pub log_config: Option<PathBuf>,
+    /// File the Android native launcher appends the game log to.
+    pub log_file: PathBuf,
     pub argfile: Option<PathBuf>,
     pub pathing_jar: Option<PathBuf>,
     pub features: BTreeMap<String, bool>,
+    /// Android renderer id; `None` on desktop.
+    pub renderer: Option<String>,
+}
+
+/// Arguments whose following value must never reach a log or a crash report.
+const SECRET_GAME_ARGUMENTS: &[&str] = &["--accessToken", "--clientId", "--xuid"];
+
+impl fmt::Debug for LaunchPlan {
+    /// Redacts account tokens; a `Debug` print ends up in logs and diagnostics
+    /// bundles, which must not contain credentials.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("LaunchPlan")
+            .field("platform", &self.platform)
+            .field("instance_id", &self.instance_id)
+            .field("java_home", &self.java_home)
+            .field("program", &self.program)
+            .field("jvm_args", &self.jvm_args)
+            .field("main_class", &self.main_class)
+            .field("game_args", &redact_arguments(&self.game_args))
+            .field("classpath", &self.classpath)
+            .field("natives_dir", &self.natives_dir)
+            .field("log_file", &self.log_file)
+            .field("renderer", &self.renderer)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Replaces the value of every secret-bearing argument with `***`.
+///
+/// The comparison is case-sensitive because Minecraft's argument parser is.
+#[must_use]
+pub fn redact_arguments(arguments: &[String]) -> Vec<String> {
+    let mut redacted = Vec::with_capacity(arguments.len());
+    let mut hide_next = false;
+    for argument in arguments {
+        if hide_next {
+            redacted.push("***".to_string());
+            hide_next = false;
+            continue;
+        }
+        hide_next = SECRET_GAME_ARGUMENTS.contains(&argument.as_str());
+        redacted.push(argument.clone());
+    }
+    redacted
+}
+
+/// Serialized shape of [`LaunchPlan`] for `launch.plan`.
+///
+/// The account token is part of `gameArgs` because `JLI_Launch` needs it; the
+/// JSON crosses only the in-process JNI bridge and is never written to logs.
+/// [`fmt::Debug`] and [`LaunchPlan::display`] are redacted.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchPlanWire<'a> {
+    pub schema: u32,
+    pub platform: &'static str,
+    pub instance_id: &'a str,
+    pub java_home: String,
+    pub jvm_library: Option<String>,
+    pub jli_library: Option<String>,
+    pub program: Option<String>,
+    pub jvm_args: &'a [String],
+    pub main_class: &'a str,
+    pub game_args: Vec<String>,
+    pub env: &'a BTreeMap<String, String>,
+    pub classpath: Vec<String>,
+    pub natives_dir: String,
+    pub assets_dir: String,
+    pub game_dir: String,
+    pub log_file: String,
+    pub renderer: Option<&'a str>,
 }
 
 impl LaunchPlan {
-    /// Builds the launch command.
+    /// Schema version of [`LaunchPlanWire`].
+    pub const WIRE_SCHEMA: u32 = 1;
+
+    /// Serializes the plan for the Android host.
+    #[must_use]
+    pub fn wire(&self) -> LaunchPlanWire<'_> {
+        LaunchPlanWire {
+            schema: Self::WIRE_SCHEMA,
+            platform: self.platform.as_str(),
+            instance_id: &self.instance_id,
+            java_home: self.java_home.display().to_string(),
+            jvm_library: self
+                .jvm_library
+                .as_ref()
+                .map(|path| path.display().to_string()),
+            jli_library: self
+                .jli_library
+                .as_ref()
+                .map(|path| path.display().to_string()),
+            program: self.program.as_ref().map(|path| path.display().to_string()),
+            jvm_args: &self.jvm_args,
+            main_class: &self.main_class,
+            // The raw token is required by the game; redaction applies to
+            // logs and `Debug`, not to the plan the host consumes.
+            game_args: self.game_args.clone(),
+            env: &self.env,
+            classpath: self
+                .classpath
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect(),
+            natives_dir: self.natives_dir.display().to_string(),
+            assets_dir: self.assets_dir.display().to_string(),
+            game_dir: self.game_dir.display().to_string(),
+            log_file: self.log_file.display().to_string(),
+            renderer: self.renderer.as_deref(),
+        }
+    }
+}
+
+impl LaunchPlan {
+    /// Builds the desktop launch command.
     ///
     /// # Errors
     ///
@@ -117,11 +476,63 @@ impl LaunchPlan {
             .rule_context
             .clone()
             .unwrap_or_else(RuleContext::current);
+        Self::build_with(
+            layout,
+            instance,
+            resolved,
+            account,
+            options,
+            context,
+            PlanTarget::Desktop(java),
+        )
+    }
+
+    /// Builds an Android plan without spawning anything.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::NotFound`] when the version, Java runtime or a
+    /// runtime jar is missing, and [`ErrorKind::InvalidInput`] for an invalid
+    /// plan.
+    pub fn build_android(
+        layout: &Layout,
+        instance: &Instance,
+        resolved: &ResolvedVersion,
+        account: &AuthSession,
+        options: &LaunchOptions,
+        android: &AndroidLaunchOptions,
+    ) -> Result<Self> {
+        android.validate()?;
+        let context = options
+            .rule_context
+            .clone()
+            .unwrap_or_else(|| RuleContext::android(android.api_level, android.arch));
+        Self::build_with(
+            layout,
+            instance,
+            resolved,
+            account,
+            options,
+            context,
+            PlanTarget::Android(android),
+        )
+    }
+
+    fn build_with(
+        layout: &Layout,
+        instance: &Instance,
+        resolved: &ResolvedVersion,
+        account: &AuthSession,
+        options: &LaunchOptions,
+        context: RuleContext,
+        target: PlanTarget<'_>,
+    ) -> Result<Self> {
         // Loader plans may generate client jars (Forge processors, OptiFine
         // patcher) that are not part of `version.json`'s classpath.
         verify_installed(layout, resolved, &context)?;
-        let resolved_libraries = resolved.libraries(&context)?;
-        if context.os.name == "osx"
+        let resolved_libraries = resolved.libraries_for(&context)?;
+        if let PlanTarget::Desktop(java) = target
+            && context.os.name == "osx"
             && context.os.arch == JavaArch::Arm64
             && java.arch == JavaArch::Arm64
             && needs_x86_64_java(&resolved.base_id)
@@ -143,11 +554,16 @@ impl LaunchPlan {
         let client_jar = client_jar_path(layout, resolved);
         require_file(&client_jar, "error.launch.client_missing")?;
 
-        let classpath: Vec<PathBuf> = classpath_libraries
+        let mut classpath: Vec<PathBuf> = classpath_libraries
             .iter()
             .map(|library| layout.libraries().join(&library.artifact.path))
-            .chain(std::iter::once(client_jar.clone()))
             .collect();
+        // The Android runtime supplies the LWJGL build; it must load before
+        // the client jar so the stub classes win.
+        if let PlanTarget::Android(android) = target {
+            classpath.extend(android.extra_classpath.iter().cloned());
+        }
+        classpath.push(client_jar.clone());
         let missing: Vec<&PathBuf> = classpath.iter().filter(|path| !path.is_file()).collect();
         if !missing.is_empty() {
             return Err(Error::with_detail(
@@ -163,14 +579,27 @@ impl LaunchPlan {
         let classpath_string = join_classpath(&classpath);
 
         let game_dir = instance.game_dir(layout);
-        let natives_dir = layout.natives(&instance.id);
-        prepare_natives(
-            layout,
-            resolved,
-            &resolved_libraries,
-            context.os.arch,
-            &natives_dir,
-        )?;
+        // A fresh Android instance starts with mobile-friendly graphics
+        // settings. The values are applied once per instance; edits made in
+        // the game's options screen afterwards win.
+        if let PlanTarget::Android(_) = target {
+            crate::options::apply_android_defaults_for_launch(&game_dir);
+        }
+        // Android natives are shipped by the runtime module, not extracted from
+        // the version json; the directory is the effective library path.
+        let natives_dir = match target {
+            PlanTarget::Desktop(_) => layout.natives(&instance.id),
+            PlanTarget::Android(android) => android.native_library_dir.clone(),
+        };
+        if let PlanTarget::Desktop(_) = target {
+            prepare_natives(
+                layout,
+                resolved,
+                &resolved_libraries,
+                context.os.arch,
+                &natives_dir,
+            )?;
+        }
 
         let asset_index = resolved.asset_index().cloned();
         if let Some(index) = &asset_index {
@@ -254,15 +683,98 @@ impl LaunchPlan {
             .into_iter()
             .map(|argument| placeholders.substitute(&argument))
             .collect();
-        let version_jvm: Vec<String> = resolved
+        let mut version_jvm: Vec<String> = resolved
             .jvm_arguments(&argument_context)
             .into_iter()
             .map(|argument| placeholders.substitute(&argument))
             .collect();
 
-        if !has_flag(&version_jvm, "-Djava.library.path") {
-            jvm_args.push(format!("-Djava.library.path={}", natives_dir.display()));
-        }
+        let java_home = match target {
+            PlanTarget::Desktop(java) => java.home.clone(),
+            PlanTarget::Android(android) => android.java_home.clone(),
+        };
+        let mut env = BTreeMap::new();
+        let renderer = match target {
+            PlanTarget::Desktop(_) => {
+                if !has_flag(&version_jvm, "-Djava.library.path") {
+                    // `System.loadLibrary` (used by the javaagent and by JNA)
+                    // searches `java.library.path`, not `LD_LIBRARY_PATH`.
+                    jvm_args.push(format!(
+                        "-Djava.library.path={}",
+                        join_classpath(&[
+                            natives_dir.clone(),
+                            java_home.join("lib"),
+                            java_home.join("lib").join("server"),
+                        ])
+                    ));
+                }
+                None
+            }
+            PlanTarget::Android(android) => {
+                // Version-json paths point at desktop natives; drop them and
+                // point the JVM at the runtime's Android libraries instead.
+                version_jvm.retain(|argument| {
+                    !argument.starts_with("-Djava.library.path=")
+                        && !argument.starts_with("-Dorg.lwjgl.librarypath=")
+                        && !argument.starts_with("-Dorg.lwjgl.opengl.libname=")
+                        && !argument.starts_with("-Dorg.lwjgl.egl.libname=")
+                        // The version JSON points these at the native
+                        // directory, which is read-only on Android. They come
+                        // after our overrides in the final argv, so remove
+                        // them here instead of relying on last-wins.
+                        && !argument.starts_with("-Djna.tmpdir=")
+                        && !argument.starts_with("-Djava.io.tmpdir=")
+                        && !argument.starts_with("-Dorg.lwjgl.system.SharedLibraryExtractPath=")
+                        && !argument.starts_with("-Dio.netty.native.workdir=")
+                });
+                let (gl_library, egl_library) = renderer_libraries(&android.renderer);
+                // `System.loadLibrary` (used by the javaagent and by JNA)
+                // searches `java.library.path`, not `LD_LIBRARY_PATH`.
+                let java_libraries = join_classpath(&[
+                    natives_dir.clone(),
+                    java_home.join("lib"),
+                    java_home.join("lib").join("server"),
+                ]);
+                jvm_args.push(format!("-Djava.library.path={java_libraries}"));
+                // Mod compatibility: the game still sees a Linux JVM. This
+                // is a runtime property, not a rule decision.
+                jvm_args.push("-Dos.name=Linux".to_string());
+                jvm_args.push(format!("-Dos.version=Android-{}", android.api_level));
+                jvm_args.push("-Djava.awt.headless=true".to_string());
+                jvm_args.push(format!("-Duser.home={}", game_dir.display()));
+                jvm_args.push(format!("-Dorg.lwjgl.opengl.libname={gl_library}"));
+                jvm_args.push(format!("-Dorg.lwjgl.egl.libname={egl_library}"));
+                jvm_args.push("-Dorg.lwjgl.vulkan.libname=libvulkan.so".to_string());
+                jvm_args.push(format!("-Dorg.lwjgl.librarypath={}", natives_dir.display()));
+                jvm_args.push("-Dglfwstub.initEgl=false".to_string());
+                // The version JSON points JNA/LWJGL at the native directory,
+                // which is read-only on Android. Use a writable game-local
+                // temp directory and override the earlier values.
+                let temporary = game_dir.join("tmp");
+                let _ = std::fs::create_dir_all(&temporary);
+                jvm_args.push(format!("-Djava.io.tmpdir={}", temporary.display()));
+                jvm_args.push(format!("-Djna.tmpdir={}", temporary.display()));
+                jvm_args.push(format!(
+                    "-Dorg.lwjgl.system.SharedLibraryExtractPath={}",
+                    temporary.display()
+                ));
+                jvm_args.push(format!("-Dio.netty.native.workdir={}", temporary.display()));
+
+                env.extend(renderer_environment(
+                    &android.renderer,
+                    &android.native_library_dir,
+                    &game_dir,
+                ));
+                let mut search: Vec<PathBuf> = vec![
+                    natives_dir.clone(),
+                    java_home.join("lib"),
+                    java_home.join("lib").join("server"),
+                ];
+                search.dedup();
+                env.insert("LD_LIBRARY_PATH".to_string(), join_classpath(&search));
+                Some(normalize_renderer(&android.renderer).to_string())
+            }
+        };
 
         // The logging config is injected by the launcher, not by the version
         // json. Use the patched config for the Log4Shell window.
@@ -297,8 +809,10 @@ impl LaunchPlan {
         // authlib-injector must install before Minecraft's authlib loads.
         jvm_args.extend(account.jvm_args());
         jvm_args.extend(version_jvm);
-
-        if cfg!(target_os = "macos") && !jvm_args.iter().any(|arg| arg == "-XstartOnFirstThread") {
+        if matches!(target, PlanTarget::Desktop(_))
+            && cfg!(target_os = "macos")
+            && !jvm_args.iter().any(|arg| arg == "-XstartOnFirstThread")
+        {
             jvm_args.push("-XstartOnFirstThread".to_string());
         }
 
@@ -327,52 +841,97 @@ impl LaunchPlan {
             game_args.push("--fullscreen".to_string());
         }
         let main_class = resolved.main_class()?.to_string();
-        let mut args = jvm_args;
+        // Deduplicate each segment separately so the Android host rebuilds the
+        // exact same argv from `jvm_args + main_class + game_args`.
+        let jvm_args = dedupe_flags(jvm_args);
+        let game_args = dedupe_flags(game_args);
+        let mut args = jvm_args.clone();
         args.push(main_class.clone());
-        args.extend(game_args);
-        args = dedupe_flags(args);
+        args.extend(game_args.iter().cloned());
 
         let cwd = game_dir;
         fs::create_dir_all(&cwd)?;
+        let log_file = cwd.join("logs").join(format!(
+            "fograin-{}.log",
+            time::OffsetDateTime::now_utc().unix_timestamp()
+        ));
+        if let Some(parent) = log_file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+
+        let (program, jvm_library, jli_library) = match target {
+            PlanTarget::Desktop(java) => (java.executable.clone(), None, None),
+            PlanTarget::Android(android) => (
+                None,
+                Some(android.jvm_library.clone()),
+                android.jli_library.clone(),
+            ),
+        };
 
         let mut plan = Self {
-            program: java.executable.clone(),
+            platform: context.platform,
+            instance_id: instance.id.clone(),
+            java_home,
+            jvm_library,
+            jli_library,
+            program,
             args,
-            cwd,
-            env: BTreeMap::new(),
+            jvm_args,
             main_class,
+            game_args,
+            cwd,
+            env,
             classpath,
             natives_dir,
             game_dir: instance.game_dir(layout),
+            assets_dir: layout.assets(),
             asset_index: asset_index.map(|index| index.id),
             log_config,
+            log_file,
             argfile: None,
             pathing_jar: None,
             features: features.0,
+            renderer,
         };
 
-        plan.apply_command_length_limit(
-            layout,
-            instance,
-            java,
-            options.force_argfile,
-            options.command_length_limit,
-        )?;
+        if let PlanTarget::Desktop(java) = target {
+            plan.apply_command_length_limit(
+                layout,
+                instance,
+                java,
+                options.force_argfile,
+                options.command_length_limit,
+            )?;
+        }
         Ok(plan)
     }
 
     /// Human-readable command line for logs and `--dry-run`.
+    ///
+    /// Account tokens are replaced with `***`; use [`LaunchPlan::args`] when
+    /// the exact argv is required.
     #[must_use]
     pub fn display(&self) -> String {
-        let mut parts = vec![quote_for_display(&self.program.display().to_string())];
-        parts.extend(self.args.iter().map(|arg| quote_for_display(arg)));
+        let mut parts = vec![match &self.program {
+            Some(program) => quote_for_display(&program.display().to_string()),
+            // The embedded JVM has no executable; `java` is the placeholder
+            // `JLI_Launch` expects for `argv[0]`.
+            None => "java".to_string(),
+        }];
+        parts.extend(
+            redact_arguments(&self.args)
+                .iter()
+                .map(|arg| quote_for_display(arg)),
+        );
         parts.join(" ")
     }
 
     /// Approximate command-line length in bytes, matching the Windows limit.
     #[must_use]
     pub fn command_length(&self) -> usize {
-        self.program.display().to_string().len()
+        self.program
+            .as_ref()
+            .map_or(0, |program| program.display().to_string().len())
             + self
                 .args
                 .iter()
@@ -1002,19 +1561,20 @@ impl GameProcess {
     /// Returns [`ErrorKind::Io`] when the process cannot be started or the log
     /// file cannot be created.
     pub fn spawn(plan: &LaunchPlan) -> Result<Self> {
+        // Android plans are executed by the embedded runtime, never spawned.
+        let program = plan.program.as_ref().ok_or_else(|| {
+            Error::new(ErrorKind::Unsupported, "error.launch.android_requires_plan")
+        })?;
         let log_dir = plan.game_dir.join("logs");
         fs::create_dir_all(&log_dir)?;
-        let log_file = log_dir.join(format!(
-            "fograin-{}.log",
-            time::OffsetDateTime::now_utc().unix_timestamp()
-        ));
+        let log_file = plan.log_file.clone();
         let file = fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&log_file)?;
         let file = Arc::new(Mutex::new(file));
 
-        let mut command = tokio::process::Command::new(&plan.program);
+        let mut command = tokio::process::Command::new(program);
         command
             .args(&plan.args)
             .current_dir(&plan.cwd)
@@ -1033,7 +1593,7 @@ impl GameProcess {
             Error::with_detail(
                 ErrorKind::Io,
                 "error.launch.spawn",
-                format!("{}: {error}", plan.program.display()),
+                format!("{}: {error}", program.display()),
             )
         })?;
         let pid = child.id();
@@ -1401,8 +1961,9 @@ mod tests {
 
     fn fake_java_arch(arch: JavaArch) -> JavaRuntime {
         JavaRuntime {
+            kind: fg_java::JavaRuntimeKind::Desktop,
             home: PathBuf::from("/jdk-21"),
-            executable: PathBuf::from("/jdk-21/bin/java"),
+            executable: Some(PathBuf::from("/jdk-21/bin/java")),
             version: Some(JavaVersion {
                 major: 21,
                 full: "21.0.9".into(),
@@ -1410,6 +1971,8 @@ mod tests {
             arch,
             vendor: None,
             source: JavaSource::ExtraRoot,
+            jvm_library: None,
+            jli_library: None,
         }
     }
 
@@ -1955,19 +2518,29 @@ mod tests {
         let (_directory, layout) = layout();
         let instance = Instance::create(&layout, "kill", "1.21.4").expect("instance");
         let plan = LaunchPlan {
-            program: PathBuf::from("/bin/sh"),
+            platform: LaunchPlatform::Desktop,
+            instance_id: "kill".to_string(),
+            java_home: PathBuf::from("/jdk-21"),
+            jvm_library: None,
+            jli_library: None,
+            program: Some(PathBuf::from("/bin/sh")),
             args: vec!["-c".to_string(), "sleep 30".to_string()],
+            jvm_args: Vec::new(),
+            main_class: String::new(),
+            game_args: Vec::new(),
             cwd: instance.game_dir(&layout),
             env: BTreeMap::new(),
-            main_class: String::new(),
             classpath: Vec::new(),
             natives_dir: layout.natives("kill"),
             game_dir: instance.game_dir(&layout),
+            assets_dir: layout.assets(),
             asset_index: None,
             log_config: None,
+            log_file: instance.game_dir(&layout).join("logs/fograin-test.log"),
             argfile: None,
             pathing_jar: None,
             features: BTreeMap::new(),
+            renderer: None,
         };
         let process = GameProcess::spawn(&plan).expect("spawn");
         let started = Instant::now();
@@ -1989,19 +2562,29 @@ mod tests {
     fn shell_plan(layout: &Layout, id: &str, script: &str) -> LaunchPlan {
         let instance = Instance::create(layout, id, "1.21.4").expect("instance");
         LaunchPlan {
-            program: PathBuf::from("/bin/sh"),
+            platform: LaunchPlatform::Desktop,
+            instance_id: id.to_string(),
+            java_home: PathBuf::from("/jdk-21"),
+            jvm_library: None,
+            jli_library: None,
+            program: Some(PathBuf::from("/bin/sh")),
             args: vec!["-c".to_string(), script.to_string()],
+            jvm_args: Vec::new(),
+            main_class: String::new(),
+            game_args: Vec::new(),
             cwd: instance.game_dir(layout),
             env: BTreeMap::new(),
-            main_class: String::new(),
             classpath: Vec::new(),
             natives_dir: layout.natives(id),
             game_dir: instance.game_dir(layout),
+            assets_dir: layout.assets(),
             asset_index: None,
             log_config: None,
+            log_file: instance.game_dir(layout).join("logs/fograin-test.log"),
             argfile: None,
             pathing_jar: None,
             features: BTreeMap::new(),
+            renderer: None,
         }
     }
 
@@ -2052,22 +2635,32 @@ mod tests {
         let (_directory, layout) = layout();
         let instance = Instance::create(&layout, "proc", "1.21.4").expect("instance");
         let plan = LaunchPlan {
-            program: PathBuf::from("/bin/sh"),
+            platform: LaunchPlatform::Desktop,
+            instance_id: "proc".to_string(),
+            java_home: PathBuf::from("/jdk-21"),
+            jvm_library: None,
+            jli_library: None,
+            program: Some(PathBuf::from("/bin/sh")),
             args: vec![
                 "-c".to_string(),
                 "echo 'Setting user: Steve'; echo 'oops' >&2".to_string(),
             ],
+            jvm_args: Vec::new(),
+            main_class: String::new(),
+            game_args: Vec::new(),
             cwd: instance.game_dir(&layout),
             env: BTreeMap::new(),
-            main_class: String::new(),
             classpath: Vec::new(),
             natives_dir: layout.natives("proc"),
             game_dir: instance.game_dir(&layout),
+            assets_dir: layout.assets(),
             asset_index: None,
             log_config: None,
+            log_file: instance.game_dir(&layout).join("logs/fograin-test.log"),
             argfile: None,
             pathing_jar: None,
             features: BTreeMap::new(),
+            renderer: None,
         };
         let process = GameProcess::spawn(&plan).expect("spawn");
         let mut events = process.subscribe();
@@ -2084,5 +2677,254 @@ mod tests {
         assert!(log.contains("Setting user: Steve"));
         assert!(log.contains("oops"));
         assert!(exit.duration > Duration::ZERO);
+    }
+    fn android_options(root: &Path) -> AndroidLaunchOptions {
+        let java_home = root.join("android-jre");
+        let libr = java_home.join("lib");
+        let server = libr.join("server");
+        std::fs::create_dir_all(&server).expect("jre dirs");
+        std::fs::write(libr.join("libjli.so"), b"jli").expect("jli");
+        std::fs::write(server.join("libjvm.so"), b"jvm").expect("jvm");
+        let native = root.join("android-native");
+        std::fs::create_dir_all(&native).expect("native dir");
+        let runtime_jar = root.join("lwjgl-android.jar");
+        std::fs::write(&runtime_jar, b"jar").expect("runtime jar");
+        AndroidLaunchOptions {
+            arch: JavaArch::Arm64,
+            api_level: 34,
+            // A stale id must still produce a GL4ES plan.
+            renderer: "krypton".to_string(),
+            extra_classpath: vec![runtime_jar],
+            native_library_dir: native,
+            java_home,
+            jvm_library: server.join("libjvm.so"),
+            jli_library: Some(libr.join("libjli.so")),
+            log_file: root.join("logs/latest.log"),
+        }
+    }
+
+    fn build_android_plan(layout: &Layout, instance: &Instance, id: &str) -> LaunchPlan {
+        let resolved = crate::resolver::VersionResolver::new(
+            Arc::new(Downloader::new(layout.root()).expect("downloader")),
+            layout.clone(),
+            MirrorTable::embedded().clone(),
+            DownloadSource::Official,
+            Region::RestOfWorld,
+        )
+        .resolve_local(id)
+        .expect("resolve");
+        let account = offline_session();
+        let android = android_options(layout.root());
+        LaunchPlan::build_android(
+            layout,
+            instance,
+            &resolved,
+            &account,
+            &LaunchOptions::default(),
+            &android,
+        )
+        .expect("android plan")
+    }
+
+    #[test]
+    fn android_plan_embeds_the_jvm_and_android_libraries() {
+        let (_directory, layout) = layout();
+        let instance = Instance::create(&layout, "1.20.1", "1.20.1").expect("instance");
+        install_fixture_version(
+            &layout,
+            &instance,
+            "1.20.1",
+            include_str!("../tests/fixtures/versions/1.20.1.json"),
+        );
+        let plan = build_android_plan(&layout, &instance, "1.20.1");
+
+        assert_eq!(plan.platform, LaunchPlatform::Android);
+        assert!(plan.program.is_none());
+        assert!(plan.jvm_library.as_ref().is_some_and(|path| path.is_file()));
+        assert!(plan.jli_library.is_some());
+        assert_eq!(plan.renderer.as_deref(), Some("gl4es"));
+        assert_eq!(
+            plan.env.get("POJAV_RENDERER").map(String::as_str),
+            Some("opengles3")
+        );
+        assert_eq!(
+            plan.env.get("POJAVEXEC_EGL").map(String::as_str),
+            Some("libEGL.so")
+        );
+        assert_eq!(
+            plan.env.get("POJAV_NATIVEDIR").map(String::as_str),
+            Some(plan.natives_dir.to_string_lossy().as_ref())
+        );
+        assert!(
+            plan.classpath
+                .iter()
+                .all(|path| !path.to_string_lossy().contains("org/lwjgl")),
+            "desktop LWJGL jars must not reach the Android classpath"
+        );
+        assert!(
+            plan.classpath
+                .iter()
+                .any(|path| path.ends_with("lwjgl-android.jar"))
+        );
+
+        let joined = plan.jvm_args.join(" ");
+        assert!(joined.contains("-Dos.name=Linux"));
+        assert!(joined.contains("-Dos.version=Android-34"));
+        assert!(joined.contains("-Djava.awt.headless=true"));
+        assert!(joined.contains("-Dorg.lwjgl.opengl.libname=libgl4es.so"));
+        assert!(joined.contains("-Dorg.lwjgl.egl.libname=libEGL.so"));
+        assert!(joined.contains("-Dorg.lwjgl.vulkan.libname=libvulkan.so"));
+        assert!(joined.contains("-Dglfwstub.initEgl=false"));
+        assert!(joined.contains("-Duser.home="));
+        let temporary = plan.game_dir.join("tmp");
+        assert!(joined.contains(&format!("-Djna.tmpdir={}", temporary.display())));
+        assert!(joined.contains(&format!("-Djava.io.tmpdir={}", temporary.display())));
+        assert!(joined.contains(&format!(
+            "-Dorg.lwjgl.system.SharedLibraryExtractPath={}",
+            temporary.display()
+        )));
+        assert!(joined.contains(&format!(
+            "-Dio.netty.native.workdir={}",
+            temporary.display()
+        )));
+        assert!(
+            !joined.contains(&format!("-Djna.tmpdir={}", plan.natives_dir.display())),
+            "the read-only native directory must not win over the game temp directory"
+        );
+        assert!(joined.contains(&format!(
+            "-Djava.library.path={}",
+            plan.natives_dir.display()
+        )));
+        assert!(!joined.contains("-XstartOnFirstThread"));
+        assert_eq!(
+            plan.env.get("FOGRAIN_RENDERER").map(String::as_str),
+            Some("gl4es")
+        );
+        assert_eq!(plan.env.get("LIBGL_ES").map(String::as_str), Some("3"));
+        assert_eq!(
+            plan.env.get("FOGRAIN_GL_LIB").map(String::as_str),
+            Some("libgl4es.so")
+        );
+        assert_eq!(plan.env.get("LIBGL_GL").map(String::as_str), Some("31"));
+        assert!(plan.env.contains_key("LD_LIBRARY_PATH"));
+
+        // The argv the native launcher rebuilds must equal the plan's argv.
+        let mut rebuilt = plan.jvm_args.clone();
+        rebuilt.push(plan.main_class.clone());
+        rebuilt.extend(plan.game_args.iter().cloned());
+        assert_eq!(rebuilt, plan.args);
+    }
+
+    #[test]
+    fn android_plan_applies_mobile_game_defaults_once() {
+        let (_directory, layout) = layout();
+        let instance = Instance::create(&layout, "1.20.1", "1.20.1").expect("instance");
+        install_fixture_version(
+            &layout,
+            &instance,
+            "1.20.1",
+            include_str!("../tests/fixtures/versions/1.20.1.json"),
+        );
+        let game_dir = instance.game_dir(&layout);
+        build_android_plan(&layout, &instance, "1.20.1");
+
+        let options_path = game_dir.join("options.txt");
+        let options = std::fs::read_to_string(&options_path).expect("options");
+        assert!(options.contains("renderDistance:3"));
+        assert!(options.contains("simulationDistance:5"));
+        assert!(options.contains("graphicsMode:0"));
+        assert!(options.contains("particles:2"));
+        // The refresh rate is not capped by the launcher.
+        assert!(!options.contains("maxFps"));
+
+        // A later in-game change survives the next launch.
+        std::fs::write(&options_path, "renderDistance:10\nfov:0.5\n").expect("edit");
+        build_android_plan(&layout, &instance, "1.20.1");
+        assert_eq!(
+            std::fs::read_to_string(&options_path).expect("options"),
+            "renderDistance:10\nfov:0.5\n"
+        );
+    }
+
+    #[test]
+    fn android_plan_rejects_a_missing_jvm_library() {
+        let (_directory, layout) = layout();
+        let instance = Instance::create(&layout, "1.20.1", "1.20.1").expect("instance");
+        install_fixture_version(
+            &layout,
+            &instance,
+            "1.20.1",
+            include_str!("../tests/fixtures/versions/1.20.1.json"),
+        );
+        let resolved = crate::resolver::VersionResolver::new(
+            Arc::new(Downloader::new(layout.root()).expect("downloader")),
+            layout.clone(),
+            MirrorTable::embedded().clone(),
+            DownloadSource::Official,
+            Region::RestOfWorld,
+        )
+        .resolve_local("1.20.1")
+        .expect("resolve");
+        let account = offline_session();
+        let mut android = android_options(layout.root());
+        android.jvm_library = layout.root().join("missing/libjvm.so");
+        let error = LaunchPlan::build_android(
+            &layout,
+            &instance,
+            &resolved,
+            &account,
+            &LaunchOptions::default(),
+            &android,
+        )
+        .expect_err("missing jvm");
+        assert_eq!(error.message_key, "error.launch.jvm_library");
+    }
+
+    #[test]
+    fn renderer_normalization_pins_gl4es() {
+        for id in ["", "GL4ES", "krypton", "zink", "unknown", "angle"] {
+            assert_eq!(normalize_renderer(id), DEFAULT_ANDROID_RENDERER, "{id}");
+        }
+        assert_eq!(DEFAULT_ANDROID_RENDERER, "gl4es");
+        let native = Path::new("/native");
+        let game = Path::new("/game");
+        assert_eq!(
+            renderer_environment("zink", native, game)["FOGRAIN_RENDERER"],
+            "gl4es"
+        );
+        assert_eq!(
+            renderer_environment("krypton", native, game)["FOGRAIN_GL_LIB"],
+            "libgl4es.so"
+        );
+    }
+
+    #[test]
+    fn android_plan_redacts_credentials_in_debug_and_display() {
+        let (_directory, layout) = layout();
+        let instance = Instance::create(&layout, "1.20.1", "1.20.1").expect("instance");
+        install_fixture_version(
+            &layout,
+            &instance,
+            "1.20.1",
+            include_str!("../tests/fixtures/versions/1.20.1.json"),
+        );
+        let plan = build_android_plan(&layout, &instance, "1.20.1");
+        let display = plan.display();
+        assert!(display.contains("--accessToken ***"), "{display}");
+        assert!(!display.contains("--accessToken 0"), "{display}");
+        let debug = format!("{plan:?}");
+        // The flag name stays; only its value is sensitive.
+        assert!(!debug.contains("--accessToken\", \"0\""), "{debug}");
+        assert!(!debug.contains("--clientId\", \"\""), "{debug}");
+        assert!(debug.contains("***"));
+
+        // The wire keeps the token because JLI_Launch needs it; it must not
+        // be the place a UI or log reads it from.
+        let wire = serde_json::to_value(plan.wire()).expect("wire");
+        assert_eq!(wire["schema"], serde_json::json!(1));
+        assert_eq!(wire["platform"], serde_json::json!("android"));
+        assert!(wire["program"].is_null());
+        assert!(wire["jvmArgs"].is_array());
+        assert!(wire["gameArgs"].is_array());
     }
 }

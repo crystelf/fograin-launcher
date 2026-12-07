@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The runtime is a library: no components, permissions or exported entry
+     points. `:android` owns the game Activity and its process. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

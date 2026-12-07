@@ -336,6 +336,8 @@ fn loader_selection_is_validated_and_inherited() {
         instance_name: None,
         loader_kind: "bogus".into(),
         loader_version: None,
+        java_home: None,
+        java_launcher: None,
     };
     let error = resolve_loader_selection(&request, None).expect_err("bad kind");
     assert_eq!(error.message_key, "error.loader.unknown_kind");
@@ -346,6 +348,8 @@ fn loader_selection_is_validated_and_inherited() {
         instance_name: None,
         loader_kind: String::new(),
         loader_version: None,
+        java_home: None,
+        java_launcher: None,
     };
     let directory = tempfile::tempdir().expect("tempdir");
     let layout = Layout::new(directory.path());
@@ -888,4 +892,202 @@ fn task_rows_expose_running_graphs() {
     let list = rows.as_array().expect("array");
     assert_eq!(list.len(), 1);
     assert_eq!(list[0]["id"], json!("task-1"));
+}
+
+#[test]
+fn launch_plan_requires_an_installed_version() {
+    let (_dir, service) = fixture();
+    service.block_on(async {
+        service
+            .rpc(
+                "instances.create",
+                json!({ "id": "plan", "name": "Plan", "minecraft": "1.20.1" }),
+            )
+            .await
+            .expect("create");
+        let error = service
+            .rpc("launch.plan", json!({ "instanceId": "plan" }))
+            .await
+            .expect_err("version is not installed");
+        assert_eq!(error.message_key, "error.launch.not_installed");
+    });
+}
+
+#[test]
+fn session_report_records_play_time() {
+    let (_dir, service) = fixture();
+    service.block_on(async {
+        service
+            .rpc(
+                "instances.create",
+                json!({ "id": "played", "name": "Played", "minecraft": "1.20.1" }),
+            )
+            .await
+            .expect("create");
+        let report = service
+            .rpc(
+                "session.report",
+                json!({
+                    "instanceId": "played",
+                    "exitCode": 0,
+                    "playSeconds": 42,
+                    "logPath": "/data/logs/latest.log",
+                    "renderer": "gl4es",
+                }),
+            )
+            .await
+            .expect("report");
+        assert_eq!(report["ok"], json!(true));
+        assert_eq!(report["playSeconds"], json!(42));
+        assert_eq!(report["exitCode"], json!(0));
+        assert_eq!(report["renderer"], json!("gl4es"));
+
+        // The instance file must be the source of truth: a later session
+        // adds to the recorded time instead of replacing it.
+        let instance = service.manager().load("played").expect("instance");
+        assert_eq!(instance.meta.play_seconds, 42);
+        service
+            .rpc(
+                "session.report",
+                json!({ "instanceId": "played", "playSeconds": 8 }),
+            )
+            .await
+            .expect("second report");
+        let instance = service.manager().load("played").expect("instance");
+        assert_eq!(instance.meta.play_seconds, 50);
+    });
+}
+
+#[test]
+fn session_report_rejects_an_unknown_instance() {
+    let (_dir, service) = fixture();
+    service.block_on(async {
+        let error = service
+            .rpc(
+                "session.report",
+                json!({ "instanceId": "missing", "playSeconds": 1 }),
+            )
+            .await
+            .expect_err("unknown instance");
+        assert!(
+            error.message_key.starts_with("error."),
+            "{}",
+            error.message_key
+        );
+    });
+}
+
+#[test]
+fn runtime_pack_list_reports_an_unset_index() {
+    let (_dir, service) = fixture();
+    service.block_on(async {
+        let list = service
+            .rpc("runtime.pack.list", json!({}))
+            .await
+            .expect("list");
+        assert_eq!(list["indexError"], json!("error.java.android_index_unset"));
+        assert!(list["available"].as_array().expect("available").is_empty());
+        assert!(list["installed"].as_array().expect("installed").is_empty());
+        assert_eq!(list["supported"], json!(cfg!(target_os = "android")));
+    });
+}
+
+#[test]
+fn runtime_pack_install_requires_a_configured_index() {
+    let (_dir, service) = fixture();
+    service.block_on(async {
+        let error = service
+            .rpc(
+                "runtime.pack.install",
+                json!({ "id": "android-jre17-arm64" }),
+            )
+            .await
+            .expect_err("no index");
+        assert_eq!(error.message_key, "error.java.android_index_unset");
+    });
+}
+
+#[test]
+fn runtime_pack_remove_requires_an_installed_pack() {
+    let (_dir, service) = fixture();
+    service.block_on(async {
+        let error = service
+            .rpc(
+                "runtime.pack.remove",
+                json!({ "id": "android-jre17-arm64" }),
+            )
+            .await
+            .expect_err("not installed");
+        assert_eq!(error.message_key, "error.java.android_pack_not_installed");
+    });
+}
+
+#[test]
+fn java_list_reports_android_packs_without_an_executable() {
+    let (directory, service) = fixture();
+    let home = directory.path().join("runtimes/android-jre17-arm64");
+    std::fs::create_dir_all(home.join("lib/server")).expect("lib");
+    std::fs::write(home.join("lib/server/libjvm.so"), b"jvm").expect("jvm");
+    std::fs::write(home.join("lib/libjli.so"), b"jli").expect("jli");
+    std::fs::write(
+        home.join("release"),
+        "JAVA_VERSION=\"17.0.12\"\nOS_ARCH=\"aarch64\"\n",
+    )
+    .expect("release");
+
+    service.block_on(async {
+        let list = service.rpc("java.list", json!({})).await.expect("list");
+        let rows = list["runtimes"].as_array().expect("runtimes");
+        let row = rows
+            .iter()
+            .find(|row| row["kind"] == json!("android"))
+            .expect("android runtime row");
+        assert_eq!(row["executable"], json!(""));
+        assert!(
+            row["jvmLibrary"]
+                .as_str()
+                .is_some_and(|path| path.ends_with("libjvm.so"))
+        );
+        assert!(
+            row["jliLibrary"]
+                .as_str()
+                .is_some_and(|path| path.ends_with("libjli.so"))
+        );
+    });
+}
+
+#[test]
+fn android_settings_round_trip_and_clamp() {
+    let (_dir, service) = fixture();
+    service.block_on(async {
+        let updated = service
+            .rpc(
+                "settings.set",
+                json!({ "android": { "renderer": "ZINK", "resolutionScale": 4.0, "showFps": true } }),
+            )
+            .await
+            .expect("set");
+        // 0.2.0 pins the renderer to GL4ES; a stale id is accepted but not kept.
+        assert_eq!(updated["settings"]["android"]["renderer"], json!("gl4es"));
+        assert_eq!(
+            updated["settings"]["android"]["resolutionScale"],
+            json!(1.0)
+        );
+        assert_eq!(updated["settings"]["android"]["showFps"], json!(true));
+
+        let read = service.rpc("settings.get", json!({})).await.expect("get");
+        assert_eq!(read["android"]["renderer"], json!("gl4es"));
+    });
+}
+
+#[test]
+fn android_settings_reject_an_unknown_field() {
+    let (_dir, service) = fixture();
+    service.block_on(async {
+        let error = service
+            .rpc("settings.set", json!({ "android": { "gpu": "x" } }))
+            .await
+            .expect_err("unknown field");
+        assert_eq!(error.message_key, "error.config.unknown_field");
+    });
 }

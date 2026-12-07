@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.fograin.launcher.app.AppModel
 import com.fograin.launcher.platform.CoreClient
+import com.fograin.launcher.platform.GameHost
+import com.fograin.launcher.platform.NoopGameHost
 import com.fograin.launcher.platform.platformServices
 import com.fograin.launcher.ui.FograinApp
 import com.fograin.launcher.ui.components.LocalPageHeaderTopInset
@@ -43,14 +45,27 @@ fun App(
      * never touch the network.
      */
     checkForUpdates: Boolean = false,
+    /**
+     * Session entry point. Android injects the embedded-runtime host; desktop
+     * creates its own [AppModel] through the other overload.
+     */
+    gameHost: GameHost = NoopGameHost,
+    /**
+     * Bumped when the host re-applied the app locale after a configuration
+     * change. Compose resource lookups are not reactive to the platform locale,
+     * so the subtree is re-keyed to make every `stringResource` re-read.
+     */
+    resourceGeneration: Int = 0,
 ) {
     val platform = remember { platformServices() }
     val scope = rememberCoroutineScope()
-    val model = remember(core) { AppModel.create(core = core, platform = platform, scope = scope) }
+    val model = remember(core, gameHost) {
+        AppModel.create(core = core, platform = platform, scope = scope, gameHost = gameHost)
+    }
     LaunchedEffect(model, checkForUpdates) {
         if (checkForUpdates) model.checkForUpdates(initial = true)
     }
-    App(model)
+    App(model = model, resourceGeneration = resourceGeneration)
 }
 
 /** Which top-level surface replaces the shell for the current state. */
@@ -69,7 +84,7 @@ private enum class RootPage {
  * Android back gesture and Escape all go through the single handler below.
  */
 @Composable
-fun App(model: AppModel) {
+fun App(model: AppModel, resourceGeneration: Int = 0) {
     val state by model.state.collectAsState()
     val platform = remember { platformServices() }
     // The import page replaces the shell, so it must reserve the macOS
@@ -90,7 +105,7 @@ fun App(model: AppModel) {
     }
 
     FograinTheme(themeMode = state.theme, accent = state.accent.value) {
-        AppLocale(language = state.language) {
+        AppLocale(language = state.language, generation = resourceGeneration) {
             // A themed background behind the page transition. Without it the
             // window's default (white) surface shows through the slide/fade
             // for a frame when opening or closing settings.

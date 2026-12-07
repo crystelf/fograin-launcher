@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "bindings/fg-ffi", "bindings/fg-ffi-jni"]
 
 [workspace.package]
-version = "0.2.0-rc.3"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.90"
 license = "GPL-3.0-only"
@@ -62,6 +62,18 @@ zip = { version = "9.3.0", default-features = false, features = [
     "deflate-flate2",
 ] }
 wiremock = "0.6.5"
+
+# Local builds keep only line tables. Full DWARF is what makes a debug fg-ffi
+# cdylib ~50 MB and the Android JNI library ~200 MB; `debug = 2` is enough when
+# a native debugger really needs locals.
+[profile.dev]
+debug = "line-tables-only"
+# Incremental state is per crate and grew past 15 GB in this workspace.
+# Set CARGO_INCREMENTAL=1 for a long single-crate refactor.
+incremental = false
+
+[profile.test]
+debug = "line-tables-only"
 
 [profile.release]
 codegen-units = 1

@@ -9,6 +9,7 @@ rustc-ice-*.txt
 # Android / Gradle
 **/.gradle/
 **/.kotlin/
+**/.cxx/
 **/local.properties
 **/captures/
 *.iml
@@ -32,3 +33,22 @@ temp/
 .vscode/*
 !.vscode/extensions.json
 *.swp
+
+# Android runtime: third-party jars/rendering libraries downloaded by
+# scripts/fetch-android-runtime-deps.sh. Never commit binaries.
+apps/compose/android-runtime/libs/
+
+# GL4ES / LWJGL binaries built by scripts/fetch-android-runtime-deps.sh.
+apps/compose/android-runtime/src/main/jniLibs/
+
+# LWJGL/FCL jars staged into the APK by scripts/fetch-lwjgl-android.sh.
+apps/compose/android-runtime/src/main/assets/runtime/
+
+# Renderer/JRE license texts staged by fetch-android-runtime-deps.sh.
+apps/compose/android-runtime/src/main/assets/licenses/
+
+# Local release/test artifacts.
+dist/
+
+# Generated test fixtures (Pojav probe jar)
+apps/compose/android/src/androidTest/assets/*.jar

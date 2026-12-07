@@ -40,6 +40,30 @@ internal fun coreErrorCopy(messageKey: String, detail: String?): String =
         "error.instance.delete_running" -> "游戏正在运行，退出后才能删除实例。"
         "error.instance.version_mismatch" -> "这个实例的游戏版本与下载版本不一致。"
         "error.launch.already_running" -> "已经有一个游戏在运行了。"
+        "error.launch.android_requires_plan" -> "Android 上没有可执行的 java，请通过嵌入式运行时启动游戏。"
+        "error.launch.jvm_library" -> "Android 运行时缺少 libjvm.so，请重新下载运行时。"
+        "error.launch.java_home" -> "这个 Java 运行时目录不完整，请重新解压或下载。"
+        "error.launch.java_required" -> "这个版本需要更高版本的 Java（1.20.5 及以上需要 Java 21）。请下载对应运行时。"
+        "error.launch.native_library" -> "Android 运行时的原生库目录不存在，请重新下载运行时。"
+        "error.launch.plan_failed" -> "无法生成启动计划，请确认实例已经安装完成。"
+        "error.launch.game_process_died" -> "游戏进程意外结束，请查看日志。"
+        "error.game.runtime_unavailable" -> "游戏运行时尚未接通，无法启动。"
+        "error.game.zink_unsupported" -> "Vulkan/Zink 目前只在 Adreno GPU 且系统有 Vulkan 加载器时可用；请改用 GL4ES。"
+        "error.launch.forge_unsupported" -> "当前 Android 版本可以安装 Forge/NeoForge，但启动适配尚未完成；请使用 Fabric/Quilt，或等待后续更新。"
+        "error.game.graphics_unavailable" -> "无法创建游戏的图形上下文，请确认设备支持 OpenGL ES 2.0。"
+        "error.game.graphics_lost" -> "图形上下文丢失，请重新启动游戏。"
+        "error.java.android_index_unset" -> "还没有配置 Android 运行时索引地址，请在 Java 运行时页设置。"
+        "error.java.android_pack_missing" -> "索引中没有适合当前设备的 Android 运行时。"
+        "error.java.android_pack_sha256" -> "Android 运行时索引的校验值格式不正确。"
+        "error.java.android_pack_zip", "error.java.android_pack_release",
+        "error.java.android_pack_jvm" -> "Android 运行时压缩包不完整或已损坏。"
+        "error.java.android_pack_arch" -> "这个 Android 运行时的架构与设备不匹配。"
+        "error.java.android_index_parse", "error.java.android_index_schema" ->
+        "Android 运行时索引无法读取。"
+        "error.java.android_pack_not_installed" -> "这个 Android 运行时尚未安装。"
+        "error.java.android_pack_url", "error.java.android_pack_id",
+        "error.java.android_pack_home" ->
+        "Android 运行时索引项不完整或路径不安全。"
         "error.launch.exit_code" -> "游戏异常退出。请查看日志确认原因。"
         "error.task.cancelled" -> "任务已取消。"
         "error.task.failed" -> "任务执行失败，请查看详情。"
@@ -49,7 +73,8 @@ internal fun coreErrorCopy(messageKey: String, detail: String?): String =
         "error.task.resume", "error.task.resume_unsupported" ->
         "这个任务无法继续，请重新开始下载。"
         "error.task.already_running" -> "已有下载任务在进行，请等待完成或取消。"
-        "error.network" -> "网络请求失败，请检查网络或代理设置。"
+        "error.network", "error.net.all_candidates" ->
+        "网络请求失败，请检查网络或代理设置。"
         "error.install.failed" -> "安装没有完成，请重试。"
         "error.loader.unknown_kind" -> "不支持的加载器类型。"
         "error.loader.unsupported_minecraft" -> "这个加载器没有适配该 Minecraft 版本。"

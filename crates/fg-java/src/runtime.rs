@@ -174,13 +174,46 @@ impl JavaSource {
     }
 }
 
+/// How a runtime is executed.
+///
+/// Desktop launches a `java` child; Android embeds the JVM and has no
+/// executable at all. The kind is part of the runtime model so the settings
+/// page can show an installed Android pack without pretending it has
+/// `bin/java`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JavaRuntimeKind {
+    #[default]
+    Desktop,
+    Android,
+}
+
+impl JavaRuntimeKind {
+    /// Stable identifier used on the FFI wire.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Desktop => "desktop",
+            Self::Android => "android",
+        }
+    }
+}
+
+impl std::fmt::Display for JavaRuntimeKind {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
 /// One installed Java runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JavaRuntime {
-    /// Runtime home (the directory that contains `bin/`).
+    /// Desktop or embedded Android runtime.
+    pub kind: JavaRuntimeKind,
+    /// Runtime home (the directory that contains `bin/` or `lib/`).
     pub home: PathBuf,
-    /// Path to `bin/java` or `bin/java.exe`.
-    pub executable: PathBuf,
+    /// Path to `bin/java` or `bin/java.exe`; `None` for an Android pack.
+    pub executable: Option<PathBuf>,
     /// Version from `release` or a probed `java -version`.
     pub version: Option<JavaVersion>,
     /// Architecture from `release` or a binary header.
@@ -189,34 +222,73 @@ pub struct JavaRuntime {
     pub vendor: Option<String>,
     /// How it was discovered.
     pub source: JavaSource,
+    /// Android: `lib/server/libjvm.so` (or `lib/<arch>/server/libjvm.so`).
+    pub jvm_library: Option<PathBuf>,
+    /// Android: `lib/libjli.so`; optional because some builds only ship JNI.
+    pub jli_library: Option<PathBuf>,
 }
 
 impl JavaRuntime {
-    /// Builds a runtime for `home` if it contains a Java executable.
+    /// Builds a runtime for `home`, detecting the platform kind.
+    ///
+    /// A directory with `bin/java` is a desktop JDK. A directory without it
+    /// but with `release` + `lib/server/libjvm.so` is an Android pack; the
+    /// marker/`release` is required because there is no executable to probe.
     #[must_use]
     pub fn from_home(home: impl Into<PathBuf>, source: JavaSource) -> Option<Self> {
         let home = home.into();
-        let executable = executable_in(&home)?;
         let release = Release::read(&home);
         let version = release
             .as_ref()
             .and_then(|release| release.java_version.as_deref())
             .and_then(JavaVersion::parse);
+        let vendor = release
+            .as_ref()
+            .and_then(|release| release.implementor.clone());
+
+        if let Some(executable) = executable_in(&home) {
+            let arch = release
+                .as_ref()
+                .and_then(|release| release.os_arch.as_deref())
+                .map_or_else(
+                    || detect_binary_arch(&executable).unwrap_or(JavaArch::Unknown),
+                    JavaArch::parse,
+                );
+            return Some(Self {
+                kind: JavaRuntimeKind::Desktop,
+                home,
+                executable: Some(executable),
+                version,
+                arch,
+                vendor,
+                source,
+                jvm_library: None,
+                jli_library: None,
+            });
+        }
+
+        let jvm_library = android_jvm_library(&home)?;
+        // Without `release` there is no version and no architecture metadata;
+        // a bare `.so` is not a runtime the launcher can match.
+        let version = version?;
         let arch = release
             .as_ref()
             .and_then(|release| release.os_arch.as_deref())
             .map_or_else(
-                || detect_binary_arch(&executable).unwrap_or(JavaArch::Unknown),
+                || detect_binary_arch(&jvm_library).unwrap_or(JavaArch::Unknown),
                 JavaArch::parse,
             );
-        let vendor = release.and_then(|release| release.implementor);
+        let jli_library = android_jli_library(&home);
         Some(Self {
+            kind: JavaRuntimeKind::Android,
             home,
-            executable,
-            version,
+            executable: None,
+            version: Some(version),
             arch,
             vendor,
             source,
+            jvm_library: Some(jvm_library),
+            jli_library,
         })
     }
 
@@ -228,12 +300,18 @@ impl JavaRuntime {
 
     /// Fills the missing version/metadata by running `java -XshowSettings`.
     ///
+    /// Android packs have no executable; their metadata comes from `release`
+    /// and the binary header, so there is nothing to probe.
+    ///
     /// # Errors
     ///
     /// Returns the probe error when the process cannot be started; callers that
     /// only need best-effort discovery should ignore it.
     pub async fn probe(&mut self, timeout: std::time::Duration) -> fg_core::Result<()> {
-        let info = crate::probe::probe(&self.executable, timeout).await?;
+        let Some(executable) = self.executable.clone() else {
+            return Ok(());
+        };
+        let info = crate::probe::probe(&executable, timeout).await?;
         if self.version.is_none() {
             self.version = info.version;
         }
@@ -257,6 +335,37 @@ pub fn executable_in(home: &Path) -> Option<PathBuf> {
     };
     let executable = home.join("bin").join(name);
     executable.is_file().then_some(executable)
+}
+
+/// `libjvm.so` of an Android runtime pack.
+///
+/// Android OpenJDK builds use the standard Linux layout (`lib/server/libjvm.so`)
+/// but some vendors keep a per-architecture `lib/<arch>/server` directory.
+/// Both are accepted; the caller only `dlopen`s the result.
+#[must_use]
+pub fn android_jvm_library(home: &Path) -> Option<PathBuf> {
+    let candidates = [
+        home.join("lib").join("server").join("libjvm.so"),
+        home.join("lib")
+            .join("aarch64")
+            .join("server")
+            .join("libjvm.so"),
+        home.join("lib")
+            .join("amd64")
+            .join("server")
+            .join("libjvm.so"),
+    ];
+    candidates.into_iter().find(|candidate| candidate.is_file())
+}
+
+/// `libjli.so` of an Android runtime pack.
+///
+/// When it is missing the native launcher falls back to `JNI_CreateJavaVM`;
+/// the plan records `None` instead of failing the launch.
+#[must_use]
+pub fn android_jli_library(home: &Path) -> Option<PathBuf> {
+    let path = home.join("lib").join("libjli.so");
+    path.is_file().then_some(path)
 }
 
 /// Parsed `release` file (§8.1).
@@ -497,5 +606,39 @@ mod tests {
         std::fs::write(home.join("bin").join(name), b"binary").expect("java");
         assert!(executable_in(&home).is_some());
         assert!(executable_in(directory.path()).is_none());
+    }
+
+    #[test]
+    fn finds_android_jvm_and_jli_libraries() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let home = directory.path().join("android-jre");
+        std::fs::create_dir_all(home.join("lib/server")).expect("lib");
+        std::fs::write(home.join("lib/server/libjvm.so"), b"jvm").expect("jvm");
+        std::fs::write(home.join("lib/libjli.so"), b"jli").expect("jli");
+
+        assert_eq!(
+            android_jvm_library(&home),
+            Some(home.join("lib/server/libjvm.so"))
+        );
+        assert_eq!(android_jli_library(&home), Some(home.join("lib/libjli.so")));
+
+        // A desktop JDK has no libjvm.so and must not be mistaken for a pack.
+        let desktop = directory.path().join("jdk");
+        std::fs::create_dir_all(desktop.join("bin")).expect("bin");
+        std::fs::write(desktop.join("bin/java"), b"binary").expect("java");
+        assert!(android_jvm_library(&desktop).is_none());
+        assert!(android_jli_library(&desktop).is_none());
+    }
+
+    #[test]
+    fn accepts_a_per_architecture_android_layout() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let home = directory.path().join("android-jre");
+        std::fs::create_dir_all(home.join("lib/aarch64/server")).expect("lib");
+        std::fs::write(home.join("lib/aarch64/server/libjvm.so"), b"jvm").expect("jvm");
+        assert_eq!(
+            android_jvm_library(&home),
+            Some(home.join("lib/aarch64/server/libjvm.so"))
+        );
     }
 }

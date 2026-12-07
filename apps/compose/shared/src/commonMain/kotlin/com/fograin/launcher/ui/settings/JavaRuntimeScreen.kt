@@ -44,9 +44,13 @@ import androidx.compose.ui.unit.dp
 import com.fograin.launcher.app.AppModel
 import com.fograin.launcher.app.AppUiState
 import com.fograin.launcher.model.InstanceFormat
+import com.fograin.launcher.platform.CoreAndroidPack
+import com.fograin.launcher.platform.CoreAndroidPackMarker
 import com.fograin.launcher.platform.CoreJavaCatalogEntry
 import com.fograin.launcher.platform.CoreJavaRuntime
+import com.fograin.launcher.platform.coreErrorCopy
 import com.fograin.launcher.resources.*
+import com.fograin.launcher.ui.components.DropdownField
 import com.fograin.launcher.ui.components.PageHeader
 import com.fograin.launcher.ui.components.ThinProgressBar
 import org.jetbrains.compose.resources.stringResource
@@ -75,6 +79,7 @@ fun JavaRuntimeScreen(
 ) {
     val java = state.java
     var deleteTarget by remember { mutableStateOf<CoreJavaRuntime?>(null) }
+    var androidDeleteTarget by remember { mutableStateOf<CoreAndroidPackMarker?>(null) }
 
     LaunchedEffect(Unit) {
         // The inventory is refreshed at startup, so only the network-bound
@@ -162,16 +167,186 @@ fun JavaRuntimeScreen(
                 }
             }
 
-            item {
-                SectionTitle(
-                    title = stringResource(Res.string.java_installed_title),
-                    trailing = stringResource(
-                        Res.string.java_installed_count,
-                        java.runtimes.size,
-                    ),
-                )
+            if (state.gameCapabilities.embeddedRuntime) {
+                item {
+                    SectionTitle(
+                        title = stringResource(Res.string.android_runtime_title),
+                        trailing = null,
+                    )
+                }
+                item {
+                    JavaCard {
+                        Text(
+                            text = stringResource(Res.string.android_runtime_java_requirements),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        JavaRequirementRow(
+                            stringResource(Res.string.android_runtime_req_modern),
+                            stringResource(Res.string.android_runtime_req_java, 21),
+                        )
+                        JavaRequirementRow(
+                            stringResource(Res.string.android_runtime_req_legacy),
+                            stringResource(Res.string.android_runtime_req_java, 17),
+                        )
+                        JavaRequirementRow(
+                            stringResource(Res.string.android_runtime_req_old),
+                            stringResource(Res.string.android_runtime_req_java, 8),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = stringResource(Res.string.android_runtime_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = stringResource(Res.string.android_runtime_renderer),
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (state.gameCapabilities.rendererSelection) {
+                                DropdownField(
+                                    value = rendererLabel(state.settingsWindow.android.renderer),
+                                    options = listOf(
+                                        "Krypton" to { model.settings.setAndroidRenderer("krypton") },
+                                        "Vulkan (Zink + Turnip)" to {
+                                            model.settings.setAndroidRenderer("zink")
+                                        },
+                                        "GL4ES" to { model.settings.setAndroidRenderer("gl4es") },
+                                    ),
+                                    enabled = java.androidPackTaskId == null,
+                                )
+                            } else {
+                                // 0.2.0 pins GL4ES; showing a one-item picker
+                                // would imply a choice that does not exist.
+                                Text(
+                                    text = rendererLabel(state.settingsWindow.android.renderer),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = stringResource(Res.string.android_runtime_defaults),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                java.androidIndexError?.let { indexError ->
+                    item {
+                        JavaCard {
+                            Text(
+                                text = stringResource(
+                                    Res.string.android_runtime_index_error,
+                                    coreErrorCopy(indexError, null),
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            if (java.androidIndexUrl.isBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = stringResource(
+                                        Res.string.android_runtime_index_unset,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(onClick = model.java::refresh) {
+                                Icon(Icons.Outlined.Refresh, contentDescription = null)
+                                Spacer(Modifier.size(6.dp))
+                                Text(stringResource(Res.string.java_retry))
+                            }
+                        }
+                    }
+                }
+                if (java.androidInstalled.isEmpty() && java.androidPacks.isEmpty()) {
+                    item {
+                        JavaCard {
+                            Text(
+                                text = stringResource(Res.string.android_runtime_empty),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                items(java.androidInstalled.size) { index ->
+                    val pack = java.androidInstalled[index]
+                    AndroidPackCard(
+                        title = "Java ${pack.major} · ${pack.arch}",
+                        version = if (pack.bundled && pack.path.isBlank()) {
+                            stringResource(Res.string.android_runtime_extracting)
+                        } else {
+                            stringResource(
+                                Res.string.android_runtime_version,
+                                pack.version,
+                            )
+                        },
+                        installed = true,
+                        installing = false,
+                        fraction = null,
+                        badge = if (pack.bundled) {
+                            stringResource(Res.string.android_runtime_bundled)
+                        } else {
+                            null
+                        },
+                        onInstall = null,
+                        onRemove = if (pack.bundled) null else {
+                            { androidDeleteTarget = pack }
+                        },
+                    )
+                }
+                val available = java.androidPacks.filter { !it.installed }
+                items(available.size) { index ->
+                    val pack = available[index]
+                    val installing = java.androidPackTaskId != null &&
+                        java.androidPackId == pack.id
+                    AndroidPackCard(
+                        title = "Java ${pack.major} · ${pack.arch}",
+                        version = stringResource(
+                            Res.string.android_runtime_version,
+                            pack.version,
+                        ),
+                        installed = false,
+                        installing = installing,
+                        fraction = if (installing) {
+                            java.androidPackFraction(state.downloads)
+                        } else {
+                            null
+                        },
+                        onInstall = { model.java.installAndroidPack(pack.id) },
+                        onRemove = null,
+                    )
+                }
+                item { Spacer(Modifier.height(8.dp)) }
             }
-            if (java.error != null) {
+
+            val showDesktopRuntimes = !state.gameCapabilities.embeddedRuntime ||
+                java.runtimes.isNotEmpty()
+            if (showDesktopRuntimes) {
+                item {
+                    SectionTitle(
+                        title = stringResource(Res.string.java_installed_title),
+                        trailing = stringResource(
+                            Res.string.java_installed_count,
+                            java.runtimes.size,
+                        ),
+                    )
+                }
+            }
+            if (showDesktopRuntimes && java.error != null) {
                 item {
                     JavaCard {
                         Text(
@@ -187,7 +362,7 @@ fun JavaRuntimeScreen(
                         }
                     }
                 }
-            } else if (java.isLoading && java.runtimes.isEmpty()) {
+            } else if (showDesktopRuntimes && java.isLoading && java.runtimes.isEmpty()) {
                 item {
                     JavaCard {
                         Row(
@@ -203,7 +378,7 @@ fun JavaRuntimeScreen(
                         }
                     }
                 }
-            } else if (java.runtimes.isEmpty()) {
+            } else if (showDesktopRuntimes && java.runtimes.isEmpty()) {
                 item {
                     JavaCard {
                         Text(
@@ -213,7 +388,7 @@ fun JavaRuntimeScreen(
                         )
                     }
                 }
-            } else {
+            } else if (showDesktopRuntimes) {
                 items(java.runtimes.size) { index ->
                     val runtime = java.runtimes[index]
                     JavaRuntimeCard(
@@ -227,7 +402,7 @@ fun JavaRuntimeScreen(
                 }
             }
 
-            if (java.supported) {
+            if (java.supported && !state.gameCapabilities.embeddedRuntime) {
                 item {
                     SectionTitle(
                         title = stringResource(Res.string.java_available_title),
@@ -302,6 +477,36 @@ fun JavaRuntimeScreen(
         }
     }
 
+    androidDeleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { androidDeleteTarget = null },
+            title = { Text(stringResource(Res.string.android_runtime_delete_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        Res.string.android_runtime_delete_body,
+                        "Java ${target.major} · ${target.arch}",
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        androidDeleteTarget = null
+                        model.java.removeAndroidPack(target.id)
+                    },
+                ) {
+                    Text(stringResource(Res.string.action_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { androidDeleteTarget = null }) {
+                    Text(stringResource(Res.string.action_cancel))
+                }
+            },
+        )
+    }
+
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
@@ -351,6 +556,26 @@ private fun JavaCard(content: @Composable () -> Unit) {
 }
 
 @Composable
+private fun JavaRequirementRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
 private fun SectionTitle(title: String, trailing: String?) {
     Row(
         modifier = Modifier
@@ -370,6 +595,98 @@ private fun SectionTitle(title: String, trailing: String?) {
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+/** Display name of a renderer id; product names stay untranslated. */
+private fun rendererLabel(id: String): String = when (id) {
+    "gl4es" -> "GL4ES"
+    "zink" -> "Vulkan (Zink + Turnip)"
+    else -> "Krypton"
+}
+
+/** One Android runtime pack row: install or delete, with download progress. */
+@Composable
+private fun AndroidPackCard(
+    title: String,
+    version: String,
+    installed: Boolean,
+    installing: Boolean,
+    fraction: Double?,
+    badge: String? = null,
+    onInstall: (() -> Unit)?,
+    onRemove: (() -> Unit)?,
+) {
+    JavaCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Memory,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    if (badge != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ) {
+                            Text(
+                                text = badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = version,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (installing && fraction != null) {
+                    Spacer(Modifier.height(6.dp))
+                    ThinProgressBar(progress = fraction)
+                }
+            }
+            if (installed) {
+                if (onRemove != null) {
+                    IconButton(onClick = onRemove) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = stringResource(Res.string.android_runtime_remove),
+                        )
+                    }
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onInstall ?: {},
+                    enabled = !installing,
+                ) {
+                    Icon(Icons.Outlined.Download, contentDescription = null)
+                    Spacer(Modifier.size(6.dp))
+                    Text(
+                        if (installing) {
+                            stringResource(Res.string.android_runtime_installing)
+                        } else {
+                            stringResource(Res.string.android_runtime_install)
+                        },
+                    )
+                }
+            }
         }
     }
 }

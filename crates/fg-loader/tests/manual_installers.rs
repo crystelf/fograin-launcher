@@ -85,6 +85,8 @@ async fn manual_loader_install() {
         execute(
             &plan_for_task,
             &ExecuteOptions {
+                java_home: None,
+                native_library_dir: None,
                 root: &root_for_task,
                 java: Some(&java),
             },

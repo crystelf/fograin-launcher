@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   workflow_call:
   workflow_dispatch:
@@ -66,6 +66,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build the host JNI library
         run: ./scripts/build-jni-desktop.sh
+      - name: Upload the desktop JNI library
+        uses: actions/upload-artifact@v4
+        with:
+          name: fograin-desktop-native-macos
+          path: apps/compose/desktop/src/main/resources/native
+          if-no-files-found: error
+          retention-days: 14
       - name: Test the shared layer and the desktop shell
         run: ./apps/compose/gradlew -p apps/compose :shared:desktopTest :desktop:test
 
@@ -88,6 +95,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends xvfb libgl1 libglx-mesa0 libgtk-3-0
       - name: Build the host JNI library
         run: ./scripts/build-jni-desktop.sh
+      - name: Upload the desktop JNI library
+        uses: actions/upload-artifact@v4
+        with:
+          name: fograin-desktop-native-linux
+          path: apps/compose/desktop/src/main/resources/native
+          if-no-files-found: error
+          retention-days: 14
       # AWT/Skiko need a display; the Compose UI tests run headless under Xvfb.
       - name: Test the shared layer and the desktop shell
         run: xvfb-run -a ./apps/compose/gradlew -p apps/compose :shared:desktopTest :desktop:test
@@ -110,6 +124,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build the host JNI library
         run: ./scripts/build-jni-desktop.sh
+      - name: Upload the desktop JNI library
+        uses: actions/upload-artifact@v4
+        with:
+          name: fograin-desktop-native-windows
+          path: apps/compose/desktop/src/main/resources/native
+          if-no-files-found: error
+          retention-days: 14
       - name: Test the shared layer and the desktop shell
         run: ./apps/compose/gradlew -p apps/compose :shared:desktopTest :desktop:test
 
@@ -132,13 +153,27 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools platforms;android-37.0 build-tools;37.0.0 ndk;27.2.12479018'
+      - name: Cache the pinned FoldCraftLauncher APK
+        uses: actions/cache@v4
+        with:
+          path: apps/compose/android-runtime/libs/lwjgl/FCL-1.3.4.9-arm64-v8a.apk
+          key: fcl-apk-1.3.4.9-arm64-v8a
+      - name: Fetch the Android game runtime
+        run: ./scripts/fetch-android-runtime-deps.sh --abi arm64-v8a
       - name: Build the Rust JNI library
-        run: ./scripts/build-android.sh
+        run: ./scripts/build-android.sh --abi arm64-v8a
+      - name: Upload the Android JNI library
+        uses: actions/upload-artifact@v4
+        with:
+          name: fograin-android-jni
+          path: apps/compose/android/src/main/jniLibs
+          if-no-files-found: error
+          retention-days: 14
       - uses: gradle/actions/setup-gradle@v4
       - name: Build the Android client
-        run: ./apps/compose/gradlew -p apps/compose :android:assembleDebug
+        run: ./apps/compose/gradlew -p apps/compose :android:assembleDebug -Pfograin.abi=arm64-v8a
       - name: Build the release APK (unsigned without signing secrets)
-        run: ./apps/compose/gradlew -p apps/compose :android:assembleRelease
+        run: ./apps/compose/gradlew -p apps/compose :android:assembleRelease -Pfograin.abi=arm64-v8a
       - name: Upload the debug APK
         uses: actions/upload-artifact@v4
         with:

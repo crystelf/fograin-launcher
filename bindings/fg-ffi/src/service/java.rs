@@ -1,3 +1,5 @@
+use fg_java::AndroidPackManager;
+
 use super::helpers::*;
 use super::params::*;
 use super::*;
@@ -5,7 +7,8 @@ use super::*;
 impl Service {
     pub(super) async fn java_list(&self) -> Result<Value> {
         let config = self.config()?;
-        let supported = !fg_java::host_platforms().is_empty();
+        let supported = fg_core::Platform::detect() == fg_core::Platform::Android
+            || !fg_java::host_platforms().is_empty();
         Ok(json!({
             "runtimes": self.java_rows()?,
             "autoDownload": config.java.auto_download,
@@ -17,6 +20,8 @@ impl Service {
 
     pub(super) async fn java_catalog(&self) -> Result<Value> {
         let config = self.config()?;
+        let supported = fg_core::Platform::detect() == fg_core::Platform::Android
+            || !fg_java::host_platforms().is_empty();
         let manager = self.java_manager()?;
         let installed = manager.installed();
         let candidates = manager.catalog().await?;
@@ -42,7 +47,7 @@ impl Service {
         Ok(json!({
             "versions": rows,
             "autoDownload": config.java.auto_download,
-            "supported": !fg_java::host_platforms().is_empty(),
+            "supported": supported,
             "platform": fg_core::Platform::detect().id(),
             "hostArch": JavaArch::host().to_string(),
         }))
@@ -163,6 +168,177 @@ impl Service {
         Ok(json!({ "autoDownload": auto_download }))
     }
 
+    /// Android runtime pack list: installed markers plus the index entries for
+    /// this device ABI.
+    ///
+    /// An empty or unreachable index is reported as `indexError` instead of
+    /// failing the whole Java page; the installed list still renders.
+    pub(super) async fn runtime_pack_list(&self) -> Result<Value> {
+        let config = self.config()?;
+        let manager = self.android_pack_manager()?;
+        let installed = manager.installed();
+        let index_url = effective_pack_index(&config);
+        let mut index_error = None;
+        let mut available = Vec::new();
+        if index_url.is_empty() {
+            index_error = Some("error.java.android_index_unset".to_string());
+        } else {
+            match manager.index(&index_url).await {
+                Ok(index) => {
+                    available = index
+                        .for_arch(JavaArch::host())
+                        .into_iter()
+                        .map(|pack| android_pack_row(pack, &installed))
+                        .collect();
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "android runtime index unavailable");
+                    index_error = Some(error.message_key);
+                }
+            }
+        }
+        Ok(json!({
+            "packIndexUrl": index_url,
+            "available": available,
+            "installed": installed
+                .iter()
+                .map(|marker| android_pack_marker_row(marker, self.layout.root()))
+                .collect::<Vec<_>>(),
+            "indexError": index_error,
+            "supported": fg_core::Platform::detect() == fg_core::Platform::Android,
+        }))
+    }
+
+    /// Queues the download and extraction of one Android runtime pack.
+    pub(super) async fn runtime_pack_install(self: &Arc<Self>, params: &Value) -> Result<Value> {
+        let request: RuntimePackInstallRequest = from_value(params)?;
+        let id = request.id.trim();
+        if id.is_empty() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "error.java.android_pack_id",
+            ));
+        }
+        let config = self.config()?;
+        let index_url = request
+            .index_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| effective_pack_index(&config));
+        let manager = Arc::new(self.android_pack_manager()?);
+        let index = manager.index(&index_url).await?;
+        let pack = index
+            .packs
+            .iter()
+            .find(|pack| pack.id == id)
+            .cloned()
+            .ok_or_else(|| {
+                Error::with_detail(
+                    ErrorKind::NotFound,
+                    "error.java.android_pack_missing",
+                    id.to_string(),
+                )
+            })?;
+        let name = format!("android-runtime:{}", pack.id);
+        if let Some((task_id, runtime_id)) = self.running_java_task(&name) {
+            return Ok(json!({
+                "taskId": task_id,
+                "packId": runtime_id,
+                "existing": true,
+            }));
+        }
+
+        let control = Control::new();
+        let mut builder = TaskGraph::builder(name.clone());
+        let install_manager = Arc::clone(&manager);
+        let install_pack = pack.clone();
+        builder.task("android.runtime", 1, move |cx| {
+            let manager = Arc::clone(&install_manager);
+            let pack = install_pack.clone();
+            async move { manager.install(&pack, &cx).await.map(|_| ()) }
+        });
+        let graph = builder.build();
+        let replay = TaskReplay {
+            method: "runtime.pack.install",
+            params: json!({ "id": pack.id, "indexUrl": index_url }),
+        };
+        let task_id = self.queue_task(
+            &name,
+            control.clone(),
+            graph,
+            Some(pack.id.clone()),
+            Some(replay),
+        );
+        self.runtime
+            .spawn(self.clone().watch_task(task_id.clone(), control, name));
+        Ok(json!({
+            "taskId": task_id,
+            "packId": pack.id,
+            "major": pack.major,
+            "arch": pack.arch.to_string(),
+            "version": pack.version,
+            "size": pack.size,
+            "existing": false,
+        }))
+    }
+
+    /// Deletes an installed Android runtime pack.
+    pub(super) async fn runtime_pack_remove(&self, params: &Value) -> Result<Value> {
+        let request: RuntimePackRemoveRequest = from_value(params)?;
+        let id = request.id.trim();
+        if id.is_empty() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "error.java.android_pack_id",
+            ));
+        }
+        if let Some(existing) = self.session.lock().expect("session poisoned").as_ref()
+            && existing
+                .finished
+                .lock()
+                .expect("exit slot poisoned")
+                .is_none()
+        {
+            return Err(Error::with_detail(
+                ErrorKind::Conflict,
+                "error.java.runtime_in_use",
+                format!("game {} is running", existing.instance_id),
+            ));
+        }
+        if self
+            .tasks
+            .lock()
+            .expect("task queue poisoned")
+            .iter()
+            .any(|task| {
+                task.runtime_id.as_deref() == Some(id)
+                    && !task.graph.progress().is_complete()
+                    && !task.control.is_stopped()
+            })
+        {
+            return Err(Error::with_detail(
+                ErrorKind::Conflict,
+                "error.java.runtime_in_use",
+                format!("{id} is still being installed"),
+            ));
+        }
+        let marker = self.android_pack_manager()?.remove(id)?;
+        Ok(json!({ "ok": true, "id": marker.id }))
+    }
+
+    fn android_pack_manager(&self) -> Result<AndroidPackManager> {
+        let config = self.config()?;
+        Ok(AndroidPackManager::new(
+            self.layout.root().to_path_buf(),
+            self.downloader.clone(),
+            self.table.clone(),
+            config.download.source,
+            self.region,
+        ))
+    }
+
     /// Returns a matching runtime, downloading the official one first when
     /// `[java] auto_download` is on and nothing suitable is installed.
     ///
@@ -228,4 +404,49 @@ impl Service {
         fg_java::verify_downloaded(&selection, requirement)?;
         Ok(selection)
     }
+}
+
+/// Android falls back to the index published with the release. Desktop builds
+/// keep the literal config value so the offline service tests still exercise
+/// the "index unset" path.
+fn effective_pack_index(config: &fg_core::LauncherConfig) -> String {
+    if cfg!(target_os = "android") && config.android.pack_index_url.trim().is_empty() {
+        fg_core::DEFAULT_ANDROID_PACK_INDEX.to_string()
+    } else {
+        config.android.pack_index_url.trim().to_string()
+    }
+}
+
+fn android_pack_row(
+    pack: &fg_java::AndroidPack,
+    installed: &[fg_java::AndroidPackMarker],
+) -> Value {
+    let hit = installed.iter().find(|marker| marker.id == pack.id);
+    json!({
+        "id": pack.id,
+        "major": pack.major,
+        "arch": pack.arch.to_string(),
+        "version": pack.version,
+        "url": pack.url,
+        "size": pack.size,
+        "license": pack.license,
+        "installed": hit.is_some(),
+        "installedVersion": hit.map(|marker| marker.version.clone()),
+    })
+}
+
+fn android_pack_marker_row(marker: &fg_java::AndroidPackMarker, root: &std::path::Path) -> Value {
+    json!({
+        "id": marker.id,
+        "major": marker.major,
+        "arch": marker.arch.to_string(),
+        "version": marker.version,
+        "home": marker.home,
+        "path": marker.home_dir(root).display().to_string(),
+        "bundled": false,
+        "installedAtMs": marker.installed_at_ms,
+        "sizeBytes": marker.size_bytes,
+        "license": marker.license,
+        "source": marker.source,
+    })
 }

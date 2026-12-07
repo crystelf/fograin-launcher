@@ -63,6 +63,34 @@ internal class JvmCoreClient : CoreClient {
             snapshot.configError?.let { error ->
                 failure = "读取 launcher.toml 失败，已使用默认外观。${error.localizedDescription}"
             }
+            // `fg_settings_snapshot` is a cheap bootstrap read and can lag
+            // behind the persisted `[appearance]` section (the language was
+            // observed to switch back to "system" after a restart). The first
+            // Compose frame must already use the chosen language: applying it
+            // later re-keys the tree but leaves some cached resource strings in
+            // the system language. `settings.get` reads the same config the
+            // settings page uses, so prefer it for the appearance fields.
+            if (snapshot.configError == null) {
+                runCatching {
+                    val request = buildJsonObject {
+                        put("method", "settings.get")
+                        put("params", JsonObject(emptyMap()))
+                    }
+                    val raw = CoreNative.nativeRpcCall(request.toString()) ?: return@runCatching
+                    val response = raw.asObject()
+                    if (response.booleanOrNull("ok") == false) return@runCatching
+                    val persisted = response.decode<CoreLauncherSettings>()
+                    snapshot = snapshot.copy(
+                        theme = ThemeMode.fromWire(persisted.theme),
+                        language = persisted.language,
+                        accent = persisted.accent,
+                        initialPage = persisted.initialPage,
+                        defaultDisplayAccount = persisted.defaultDisplayAccount,
+                    )
+                }.onFailure {
+                    JvmLogger.warn("Core", "settings.get bootstrap failed", it)
+                }
+            }
         } catch (t: Throwable) {
             failure = t.message ?: t::class.simpleName
             JvmLogger.error("Core", "initialization failed", t)
@@ -72,6 +100,10 @@ internal class JvmCoreClient : CoreClient {
         currentSettings = snapshot
         abiVersion = abi
         isAvailable = available
+    }
+
+    override fun updateCachedLanguage(language: String) {
+        currentSettings = currentSettings.copy(language = language)
     }
 
     override suspend fun rpc(method: String, params: JsonObject): JsonObject =

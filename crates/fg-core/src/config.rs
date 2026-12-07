@@ -121,7 +121,7 @@ impl ResolvedTheme {
 }
 
 /// Global launcher settings (`launcher.toml`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LauncherConfig {
     pub schema_version: u32,
@@ -131,6 +131,9 @@ pub struct LauncherConfig {
     pub java: JavaConfig,
     pub download: DownloadConfig,
     pub network: NetworkConfig,
+    /// Android-only launch options. Desktop builds ignore the section, which
+    /// keeps one config file portable between hosts.
+    pub android: AndroidConfig,
 }
 
 impl Default for LauncherConfig {
@@ -150,6 +153,7 @@ impl LauncherConfig {
             java: JavaConfig::default(),
             download: DownloadConfig::default(),
             network: NetworkConfig::default(),
+            android: AndroidConfig::default(),
         }
     }
 
@@ -162,7 +166,115 @@ impl LauncherConfig {
         self.download = self.download.clamped();
         self.appearance.accent = normalize_accent(&self.appearance.accent);
         self.game.normalize();
+        self.android.normalize();
         self
+    }
+}
+
+/// Renderer exposed by the 0.2.0 build.
+///
+/// Krypton (NG-GL4ES) and Zink stay implemented, packaged and listed in
+/// [`AndroidConfig::RENDERERS`], but 0.2.0 only signs off on GL4ES. Keeping the
+/// id here lets the config and the launch planner agree on the pinned backend.
+pub const DEFAULT_ANDROID_RENDERER: &str = "gl4es";
+
+/// `[android]` — options that only affect the embedded Android runtime.
+///
+/// Renderers are ids, not library names: the mapping to `libng_gl4es.so` /
+/// `libgl4es.so` / `libEGL_mesa.so` lives in `fg-game::launch` so a config file
+/// cannot inject an arbitrary `dlopen` path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AndroidConfig {
+    /// `gl4es`; the other ids are normalized to it until they are re-exposed.
+    pub renderer: String,
+    /// Pinned runtime pack id; empty selects the pack matching the version.
+    pub runtime_id: String,
+    /// Render scale, `0.5..=1.0`.
+    pub resolution_scale: f32,
+    /// Ask the display for its maximum refresh rate.
+    pub max_refresh_rate: bool,
+    /// Keep the screen on while a game session runs.
+    pub keep_screen_on: bool,
+    pub show_fps: bool,
+    pub show_memory: bool,
+    /// `build` (place/break) or `fight` (attack) touch gestures.
+    pub gesture_mode: String,
+    /// Long-press action in `fight` mode: `attack`, `use` or `none`.
+    pub long_press_action: String,
+    /// Mouse sensitivity multiplier, `0.2..=3.0`.
+    pub mouse_speed: f32,
+    /// Virtual-cursor sensitivity multiplier, `0.2..=3.0`.
+    pub cursor_speed: f32,
+    /// Runtime pack index URL; empty disables pack installation so a build
+    /// without a published index still starts and reports a clear error.
+    pub pack_index_url: String,
+}
+
+impl Default for AndroidConfig {
+    fn default() -> Self {
+        Self {
+            renderer: DEFAULT_ANDROID_RENDERER.to_string(),
+            runtime_id: String::new(),
+            resolution_scale: 1.0,
+            max_refresh_rate: true,
+            keep_screen_on: true,
+            show_fps: false,
+            show_memory: false,
+            gesture_mode: "build".to_string(),
+            long_press_action: "attack".to_string(),
+            mouse_speed: 1.0,
+            cursor_speed: 1.0,
+            pack_index_url: String::new(),
+        }
+    }
+}
+
+/// Index the release workflow publishes next to the APK. Keeping the default
+/// here means a fresh install can download a fallback runtime without the user
+/// editing `launcher.toml` first.
+pub const DEFAULT_ANDROID_PACK_INDEX: &str = "https://github.com/crystelf/fograin-launcher/releases/download/runtime-packs/android-runtime-index.json";
+
+impl AndroidConfig {
+    /// Renderer ids the runtime understands.
+    pub const RENDERERS: &'static [&'static str] = &["krypton", "gl4es", "zink"];
+    /// Gesture modes understood by the touch layer.
+    pub const GESTURE_MODES: &'static [&'static str] = &["build", "fight"];
+    /// Long-press actions understood by the touch layer.
+    pub const LONG_PRESS_ACTIONS: &'static [&'static str] = &["attack", "use", "none"];
+
+    /// Clamps numeric fields and normalizes enum-like strings.
+    pub fn normalize(&mut self) {
+        // 0.2.0 exposes GL4ES only. Accept the other ids in the file but never
+        // launch them: a config written before the pin must not select a
+        // backend this build does not validate on shipping devices.
+        self.renderer = DEFAULT_ANDROID_RENDERER.to_string();
+        self.gesture_mode = normalize_choice(&self.gesture_mode, Self::GESTURE_MODES, "build");
+        self.long_press_action =
+            normalize_choice(&self.long_press_action, Self::LONG_PRESS_ACTIONS, "attack");
+        self.resolution_scale = clamp_finite(self.resolution_scale, 0.5, 1.0, 1.0);
+        self.mouse_speed = clamp_finite(self.mouse_speed, 0.2, 3.0, 1.0);
+        self.cursor_speed = clamp_finite(self.cursor_speed, 0.2, 3.0, 1.0);
+        self.runtime_id = self.runtime_id.trim().to_string();
+        self.pack_index_url = self.pack_index_url.trim().to_string();
+    }
+}
+
+/// Returns the matching choice or `fallback` for empty/unknown values.
+fn normalize_choice(value: &str, choices: &[&str], fallback: &str) -> String {
+    let value = value.trim().to_ascii_lowercase();
+    choices
+        .iter()
+        .find(|choice| **choice == value)
+        .map_or_else(|| fallback.to_string(), |choice| (*choice).to_string())
+}
+
+/// Clamps a float, replacing NaN and infinities with `fallback`.
+fn clamp_finite(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(min, max)
+    } else {
+        fallback
     }
 }
 
@@ -755,5 +867,86 @@ timeout_secs = 20
         assert_eq!(loaded.download.effective_segments(), 16);
 
         fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
+    fn android_section_defaults_are_sane() {
+        let config = LauncherConfig::new();
+        assert_eq!(config.android.renderer, "gl4es");
+        assert_eq!(config.android.gesture_mode, "build");
+        assert_eq!(config.android.long_press_action, "attack");
+        assert!((config.android.resolution_scale - 1.0).abs() < f32::EPSILON);
+        assert!((config.android.mouse_speed - 1.0).abs() < f32::EPSILON);
+        assert!(config.android.keep_screen_on);
+        assert!(config.android.pack_index_url.is_empty());
+    }
+
+    #[test]
+    fn android_section_pins_the_renderer_to_gl4es() {
+        // A config from a build that exposed Krypton must not keep launching
+        // a backend the 0.2.0 APK hides.
+        let mut config = AndroidConfig {
+            renderer: "KRYPTON".to_string(),
+            ..AndroidConfig::default()
+        };
+        config.normalize();
+        assert_eq!(config.renderer, "gl4es");
+
+        let mut config = AndroidConfig {
+            renderer: "zink".to_string(),
+            ..AndroidConfig::default()
+        };
+        config.normalize();
+        assert_eq!(config.renderer, "gl4es");
+    }
+
+    #[test]
+    fn android_section_clamps_and_normalizes() {
+        let root = temp_root();
+        fs::create_dir_all(&root).expect("create root");
+        fs::write(
+            config_path(&root),
+            r#"
+[android]
+renderer = "ZINK"
+resolution_scale = 4.0
+mouse_speed = 0.0
+cursor_speed = 99.0
+gesture_mode = "Fight"
+long_press_action = "dance"
+runtime_id = "  android-jre17-arm64  "
+pack_index_url = "  https://example.invalid/packs.json  "
+"#,
+        )
+        .expect("write config");
+
+        let loaded = read_config(&root).expect("read config");
+        assert_eq!(loaded.android.renderer, "gl4es");
+        assert_eq!(loaded.android.gesture_mode, "fight");
+        assert_eq!(loaded.android.long_press_action, "attack");
+        assert!((loaded.android.resolution_scale - 1.0).abs() < f32::EPSILON);
+        assert!((loaded.android.mouse_speed - 0.2).abs() < f32::EPSILON);
+        assert!((loaded.android.cursor_speed - 3.0).abs() < f32::EPSILON);
+        assert_eq!(loaded.android.runtime_id, "android-jre17-arm64");
+        assert_eq!(
+            loaded.android.pack_index_url,
+            "https://example.invalid/packs.json"
+        );
+
+        fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
+    fn android_section_rejects_non_finite_numbers() {
+        let mut config = AndroidConfig {
+            resolution_scale: f32::NAN,
+            mouse_speed: f32::INFINITY,
+            cursor_speed: f32::NEG_INFINITY,
+            ..AndroidConfig::default()
+        };
+        config.normalize();
+        assert!((config.resolution_scale - 1.0).abs() < f32::EPSILON);
+        assert!((config.mouse_speed - 1.0).abs() < f32::EPSILON);
+        assert!((config.cursor_speed - 1.0).abs() < f32::EPSILON);
     }
 }

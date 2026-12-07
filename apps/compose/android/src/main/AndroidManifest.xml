@@ -12,17 +12,37 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:enableOnBackInvokedCallback="true"
+        android:largeHeap="true"
+        android:allowNativeHeapPointerTagging="false"
+        android:isGame="true"
+        android:localeConfig="@xml/locales_config"
         android:theme="@style/Theme.Fograin">
+        <!-- Keep UI state and the user's language across rotation. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:theme="@style/Theme.Fograin"
+            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|keyboard|navigation|uiMode"
+            android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The embedded JVM runs in its own process: a native crash, OOM or
+             System.exit only kills `:game`, while the launcher (downloads,
+             tasks, settings) stays alive. No intent filter, so it is not
+             exported. -->
+        <activity
+            android:name=".GameActivity"
+            android:process=":game"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|keyboard|navigation|uiMode"
+            android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- Shares an instance folder with a file manager for the "open
              instance directory" action. -->

@@ -200,7 +200,7 @@ jobs:
     name: Package Android APK
     needs: verify
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -241,10 +241,17 @@ jobs:
         run: |
           echo "::warning title=Unsigned Android APK::ANDROID_KEYSTORE_BASE64 is not configured; the APK in this release cannot be installed until it is signed."
 
+      - name: Cache the pinned FoldCraftLauncher APK
+        uses: actions/cache@v4
+        with:
+          path: apps/compose/android-runtime/libs/lwjgl/FCL-1.3.4.9-arm64-v8a.apk
+          key: fcl-apk-1.3.4.9-arm64-v8a
+      - name: Fetch the Android game runtime
+        run: ./scripts/fetch-android-runtime-deps.sh --abi arm64-v8a
       - name: Build the Rust JNI library
-        run: ./scripts/build-android.sh
+        run: ./scripts/build-android.sh --abi arm64-v8a
       - name: Assemble the release APK
-        run: ./apps/compose/gradlew -p apps/compose :android:assembleRelease
+        run: ./apps/compose/gradlew -p apps/compose :android:assembleRelease -Pfograin.abi=arm64-v8a
 
       - name: Collect and verify the APK
         run: |
@@ -264,10 +271,37 @@ jobs:
               "$apksigner" verify --print-certs "$apk"
             fi
           fi
+          # A test APK is only useful if the renderer, LWJGL and JRE assets
+          # actually made it into the package. Fail the release instead of
+          # publishing an APK that cannot start a game.
+          for entry in \
+            lib/arm64-v8a/libng_gl4es.so \
+            lib/arm64-v8a/libgl4es.so \
+            lib/arm64-v8a/libEGL_mesa.so \
+            lib/arm64-v8a/libzink_dri.so \
+            lib/arm64-v8a/libvulkan_freedreno.so \
+            lib/arm64-v8a/libfograin_glshim.so \
+            lib/arm64-v8a/libfograin_java.so \
+            assets/runtime/jre21.zip; do
+            unzip -l "$apk" | grep -q "$entry" || {
+              echo "::error::APK is missing $entry"
+              exit 1
+            }
+          done
           cp "$apk" "$target"
           echo "Collected $target"
 
-      - name: Upload the APK
+      - name: Build the downloadable runtime packs
+        run: |
+          set -euo pipefail
+          cp apps/compose/android-runtime/src/main/assets/runtime/jre21.zip \
+            dist/jre21-arm64.zip
+          ./scripts/package-android-jre.sh --major 17 \
+            --fcl-apk apps/compose/android-runtime/libs/lwjgl/FCL-1.3.4.9-arm64-v8a.apk \
+            --output dist/jre17-arm64.zip
+          ./scripts/build-runtime-index.sh --out dist
+
+      - name: Upload the APK and runtime packs
         uses: actions/upload-artifact@v4
         with:
           name: fograin-android
@@ -292,7 +326,7 @@ jobs:
         run: |
           set -euo pipefail
           cd artifacts
-          sha256sum Fograin-* > SHA256SUMS.txt
+          sha256sum Fograin-* jre*.zip android-runtime-index.json > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Compose the release notes

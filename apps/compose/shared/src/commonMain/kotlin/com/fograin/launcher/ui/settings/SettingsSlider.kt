@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.dp
  * 8 dp track / 22 dp thumb while active.
  */
 @Composable
-internal fun SettingsSlider(
+fun SettingsSlider(
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     onValueChange: (Float) -> Unit,

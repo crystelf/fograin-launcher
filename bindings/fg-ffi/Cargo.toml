@@ -9,7 +9,11 @@ authors.workspace = true
 publish.workspace = true
 
 [lib]
-crate-type = ["cdylib", "staticlib", "rlib"]
+# `rlib` feeds the JNI shim and the tests; `cdylib` is the C ABI for native
+# clients. `staticlib` has no consumer, and Cargo copies it (hundreds of MB)
+# into every test unit, so it is deliberately absent. Add it back only with a
+# build step that actually ships the `.a`.
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 fg-core.workspace = true

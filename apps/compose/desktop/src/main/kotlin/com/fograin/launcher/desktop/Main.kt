@@ -45,6 +45,7 @@ import androidx.compose.ui.window.rememberWindowState
 import com.fograin.launcher.App
 import com.fograin.launcher.app.AppModel
 import com.fograin.launcher.platform.AppRuntime
+import com.fograin.launcher.platform.DesktopGameHost
 import com.fograin.launcher.platform.WindowFrame
 import com.fograin.launcher.platform.createCoreClient
 import com.fograin.launcher.platform.currentSystemLanguageTag
@@ -147,12 +148,16 @@ fun main() {
     // core keeps its already-open root.
     platform.preferences.dataRootOverride?.let { AppRuntime.dataRoot = it }
     val core = createCoreClient()
+    // Desktop starts the game as a `java` child process; the host is a thin
+    // forwarder so the shared launch actions never branch on the platform.
+    val gameHost = DesktopGameHost(core)
     // The shell owns the model so the menu bar can drive it; the shared App
     // composable only renders it.
     val model = AppModel.create(
         core = core,
         platform = platform,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        gameHost = gameHost,
     )
     // Fire-and-forget: the shell paints the first frame while GitHub answers,
     // so a slow or blocked release feed never delays startup.

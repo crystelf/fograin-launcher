@@ -13,6 +13,7 @@ import com.fograin.launcher.platform.CoreLoaderVersion
 import com.fograin.launcher.platform.CorePlanPreview
 import com.fograin.launcher.platform.CoreVersionEntry
 import com.fograin.launcher.platform.decode
+import com.fograin.launcher.platform.installerJava
 import com.fograin.launcher.platform.objectRows
 import com.fograin.launcher.platform.stringOrNull
 import com.fograin.launcher.ui.AppDestination
@@ -503,6 +504,14 @@ class DownloadsActions(private val model: AppModel) {
                 if (loader != GameLoaderKind.VANILLA) {
                     put("loaderKind", loader.wireName)
                     put("loaderVersion", loaderVersion)
+                    // Android installers/processors run inside the embedded
+                    // JVM; desktop uses `bin/java` from the selected runtime.
+                    if (model.state.value.gameCapabilities.embeddedRuntime) {
+                        installerJava()?.let { java ->
+                            put("javaHome", java.home)
+                            put("javaLauncher", java.launcher)
+                        }
+                    }
                 }
             },
         )

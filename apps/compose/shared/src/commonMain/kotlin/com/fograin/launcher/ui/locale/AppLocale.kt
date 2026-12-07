@@ -18,12 +18,20 @@ import com.fograin.launcher.settings.AppLanguage
  * locale captured at process start.
  */
 @Composable
-fun AppLocale(language: AppLanguage, content: @Composable () -> Unit) {
+fun AppLocale(
+    language: AppLanguage,
+    generation: Int = 0,
+    content: @Composable () -> Unit,
+) {
     val systemTag = remember { currentSystemLanguageTag() }
     val resolved = remember(language, systemTag) { language.resolve(systemTag) }
     // Apply the concrete language, not SYSTEM: an unsupported host locale
     // maps to English, and setting the raw host tag would fall back to the
     // Simplified Chinese base bundle instead.
-    remember(resolved) { applyAppLanguage(resolved) }
-    key(resolved) { content() }
+    remember(resolved, generation) { applyAppLanguage(resolved) }
+    // `generation` lets the Android shell re-key after a configuration change
+    // rewrote the Activity resources; `stringResource` does not observe the
+    // platform locale, so without this some labels stayed in the system
+    // language while newly composed ones used the app language.
+    key(resolved, generation) { content() }
 }

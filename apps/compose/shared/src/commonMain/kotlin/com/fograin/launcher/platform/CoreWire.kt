@@ -143,6 +143,24 @@ data class CoreLauncherSettings(
     val defaultDisplayAccount: String = "community",
     val download: CoreDownloadSettings = CoreDownloadSettings(),
     val network: CoreNetworkSettings = CoreNetworkSettings(),
+    val android: CoreAndroidSettings = CoreAndroidSettings(),
+)
+
+/** `[android]` section; ignored by desktop builds. */
+@Serializable
+data class CoreAndroidSettings(
+    val renderer: String = "gl4es",
+    val runtimeId: String = "",
+    val resolutionScale: Float = 1f,
+    val maxRefreshRate: Boolean = true,
+    val keepScreenOn: Boolean = true,
+    val showFps: Boolean = false,
+    val showMemory: Boolean = false,
+    val gestureMode: String = "build",
+    val longPressAction: String = "attack",
+    val mouseSpeed: Float = 1f,
+    val cursorSpeed: Float = 1f,
+    val packIndexUrl: String = "",
 )
 
 /** `settings.set` echoes the normalized settings plus a fresh snapshot. */
@@ -187,7 +205,14 @@ data class CoreJavaRuntime(
     val major: Int? = null,
     val arch: String = "",
     val home: String = "",
+    /** Empty for an Android pack: it has no `bin/java`. */
     val executable: String = "",
+    /** `desktop` or `android`. */
+    val kind: String = "desktop",
+    /** Android: `lib/server/libjvm.so`. */
+    val jvmLibrary: String? = null,
+    /** Android: `lib/libjli.so`; absent falls back to `JNI_CreateJavaVM`. */
+    val jliLibrary: String? = null,
     val source: String = "",
     val managed: Boolean = false,
     val sizeBytes: Long = 0,
@@ -820,3 +845,103 @@ fun JsonObject.stringRows(key: String): List<String> =
     (this[key] as? JsonArray)
         ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { value -> value !is JsonNull }?.contentOrNull }
         .orEmpty()
+
+/** `launch.plan` response: a resolved plan, not a running process. */
+@Serializable
+data class CoreLaunchPlan(
+    val schema: Int = 1,
+    /** `desktop` or `android`. */
+    val platform: String = "desktop",
+    val instanceId: String = "",
+    val javaHome: String = "",
+    /** Android: `lib/server/libjvm.so`. */
+    val jvmLibrary: String? = null,
+    /** Android: `lib/libjli.so`; absent falls back to `JNI_CreateJavaVM`. */
+    val jliLibrary: String? = null,
+    /** Desktop: `bin/java`; `null` on Android. */
+    val program: String? = null,
+    val jvmArgs: List<String> = emptyList(),
+    val mainClass: String = "",
+    val gameArgs: List<String> = emptyList(),
+    val env: Map<String, String> = emptyMap(),
+    val classpath: List<String> = emptyList(),
+    val nativesDir: String = "",
+    val assetsDir: String = "",
+    val gameDir: String = "",
+    val logFile: String = "",
+    val renderer: String? = null,
+)
+
+/** `launch.plan` envelope. */
+@Serializable
+data class CoreLaunchPlanResponse(
+    val plan: CoreLaunchPlan = CoreLaunchPlan(),
+    val warnings: List<String> = emptyList(),
+    /**
+     * Launcher `[android]` defaults, attached by `AndroidGameHost` when it
+     * writes the plan. The Rust core does not send this field; it is kept on
+     * the envelope so the `:game` process can seed its local settings store
+     * without a second `CoreClient`.
+     */
+    val android: CoreAndroidSettings? = null,
+)
+
+/**
+ * Result written by `GameActivity` and reported with `session.report`.
+ *
+ * `messageKey` is set only for a failed start; a normal exit uses `exitCode`.
+ */
+@Serializable
+data class CoreSessionResult(
+    val instanceId: String = "",
+    val exitCode: Int? = null,
+    val playSeconds: Long = 0,
+    val logPath: String? = null,
+    val renderer: String? = null,
+    val messageKey: String? = null,
+    val detail: String? = null,
+    /** The player left the launch screen before the game was ready. */
+    val canceled: Boolean = false,
+)
+
+/** One downloadable Android runtime pack (`runtime.pack.list`). */
+@Serializable
+data class CoreAndroidPack(
+    val id: String = "",
+    val major: Int = 0,
+    val arch: String = "",
+    val version: String = "",
+    val url: String = "",
+    val size: Long = 0,
+    val license: String? = null,
+    val installed: Boolean = false,
+    val installedVersion: String? = null,
+)
+
+/** One installed Android runtime pack. */
+@Serializable
+data class CoreAndroidPackMarker(
+    val id: String = "",
+    val major: Int = 0,
+    val arch: String = "",
+    val version: String = "",
+    val home: String = "",
+    /** Absolute runtime directory (Rust fills it; the bundled rows do too). */
+    val path: String = "",
+    /** True for a runtime that ships inside the APK. */
+    val bundled: Boolean = false,
+    val installedAtMs: Long = 0,
+    val sizeBytes: Long = 0,
+    val license: String? = null,
+    val source: String? = null,
+)
+
+/** `runtime.pack.list` envelope. */
+@Serializable
+data class CoreAndroidPackList(
+    val packIndexUrl: String = "",
+    val available: List<CoreAndroidPack> = emptyList(),
+    val installed: List<CoreAndroidPackMarker> = emptyList(),
+    val indexError: String? = null,
+    val supported: Boolean = false,
+)

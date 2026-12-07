@@ -5,6 +5,10 @@ import com.fograin.launcher.model.DownloadsCategory
 import com.fograin.launcher.model.GameLoaderKind
 import com.fograin.launcher.model.Instance
 import com.fograin.launcher.platform.CoreEvent
+import com.fograin.launcher.platform.GameCapabilities
+import com.fograin.launcher.platform.GameHost
+import com.fograin.launcher.platform.GameSessionState
+import com.fograin.launcher.platform.GameStartRequest
 import com.fograin.launcher.platform.ReleaseInfo
 import com.fograin.launcher.platform.UpdateService
 import com.fograin.launcher.platform.stringOrNull
@@ -17,6 +21,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
@@ -33,10 +39,31 @@ import com.fograin.launcher.model.TaskState
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppModelTest {
 
+    /** Records launch intents; the RPC itself is covered by [FakeCore]. */
+    private class RecordingGameHost : GameHost {
+        val requests = mutableListOf<GameStartRequest>()
+        private val state = MutableStateFlow<GameSessionState>(GameSessionState.Idle)
+        override val capabilities: GameCapabilities = GameCapabilities()
+        override val sessions: StateFlow<GameSessionState> = state
+
+        override suspend fun start(request: GameStartRequest) {
+            requests += request
+        }
+
+        override suspend fun stop(): Boolean = false
+        override fun acknowledgeResult() = Unit
+    }
+
     private suspend fun model(
         scope: kotlinx.coroutines.CoroutineScope,
         core: FakeCore = FakeCore(),
-    ): AppModel = AppModel.create(core = core, platform = FakePlatform().services, scope = scope)
+        gameHost: GameHost = RecordingGameHost(),
+    ): AppModel = AppModel.create(
+        core = core,
+        platform = FakePlatform().services,
+        scope = scope,
+        gameHost = gameHost,
+    )
 
     @Test
     fun refreshLoadsInstancesAndSnapshot() = runTest {
@@ -750,17 +777,18 @@ class AppModelTest {
     @Test
     fun launchSendsTheSelectedAccountId() = runTest {
         val core = FakeCore()
-        val model = model(backgroundScope, core)
+        val host = RecordingGameHost()
+        val model = model(backgroundScope, core, host)
         runCurrent()
         val installed = model.state.value.instances.first { it.isInstalled }
 
         model.launch.start(installed)
         runCurrent()
 
-        val request = core.launchRequests.single()
-        assertEquals("offline-steve", request.stringOrNull("accountId"))
-        assertEquals(null, request.stringOrNull("username"))
-        assertEquals(installed.id, request.stringOrNull("instanceId"))
+        val request = host.requests.single()
+        assertEquals("offline-steve", request.accountId)
+        assertEquals(installed.id, request.instanceId)
+        assertEquals("fabric", request.loaderKind)
     }
 
     @Test

@@ -7,6 +7,7 @@
 //! `runtimes/<vendor>-<component>-<version>-<arch>/`; the scanner treats that
 //! directory as one more discovery root.
 
+pub mod android_pack;
 pub mod catalog;
 pub mod discover;
 pub mod managed;
@@ -14,6 +15,10 @@ pub mod matching;
 pub mod probe;
 pub mod runtime;
 
+pub use android_pack::{
+    ANDROID_PACK_INDEX_SCHEMA, ANDROID_PACK_MARKER, AndroidPack, AndroidPackIndex,
+    AndroidPackManager, AndroidPackMarker,
+};
 pub use catalog::{
     JavaRuntimeCandidate, MOJANG_RUNTIME_INDEX_URL, MOJANG_VENDOR, RuntimeArtifact, RuntimeIndex,
     RuntimePlatform, host_platforms, platforms_for, runtime_version_major,
@@ -29,6 +34,6 @@ pub use matching::{
 };
 pub use probe::ProbeInfo;
 pub use runtime::{
-    JavaArch, JavaRuntime, JavaSource, JavaVersion, Release, detect_arch_bytes, detect_binary_arch,
-    executable_in,
+    JavaArch, JavaRuntime, JavaRuntimeKind, JavaSource, JavaVersion, Release, android_jli_library,
+    android_jvm_library, detect_arch_bytes, detect_binary_arch, executable_in,
 };

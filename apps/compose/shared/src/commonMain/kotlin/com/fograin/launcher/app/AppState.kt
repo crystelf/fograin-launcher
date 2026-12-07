@@ -44,6 +44,7 @@ import com.fograin.launcher.platform.CoreSettings
 import com.fograin.launcher.platform.CoreVersionEntry
 import com.fograin.launcher.platform.ReleaseInfo
 import com.fograin.launcher.platform.CoreWorld
+import com.fograin.launcher.platform.GameCapabilities
 import com.fograin.launcher.platform.CoreWorldBackup
 import com.fograin.launcher.platform.CoreYggdrasilProfile
 import com.fograin.launcher.settings.AccentPreference
@@ -129,6 +130,8 @@ data class SettingsUiState(
     val error: SettingsFailure? = null,
     val download: CoreDownloadSettings = CoreDownloadSettings(),
     val network: CoreNetworkSettings = CoreNetworkSettings(),
+    val android: com.fograin.launcher.platform.CoreAndroidSettings =
+        com.fograin.launcher.platform.CoreAndroidSettings(),
     /** Data folder applied after the next restart; `null` means the default. */
     val dataRootOverride: String? = null,
 )
@@ -159,9 +162,22 @@ data class JavaUiState(
     val catalogError: String? = null,
     val installTaskId: String? = null,
     val installingMajor: Int? = null,
+    /** Android runtime packs from `runtime.pack.list`. */
+    val androidPacks: List<com.fograin.launcher.platform.CoreAndroidPack> = emptyList(),
+    val androidInstalled: List<com.fograin.launcher.platform.CoreAndroidPackMarker> = emptyList(),
+    val androidIndexUrl: String = "",
+    val androidIndexError: String? = null,
+    val androidPackTaskId: String? = null,
+    val androidPackId: String? = null,
 ) {
     val managedCount: Int
         get() = runtimes.count { it.managed }
+
+    /** Progress for the Android runtime pack download, if any. */
+    fun androidPackFraction(downloads: List<DownloadRow>): Double? {
+        val taskId = androidPackTaskId ?: return null
+        return downloads.firstOrNull { it.id == taskId }?.fraction
+    }
 
     /** Progress for the runtime download currently owned by this page. */
     fun installFraction(downloads: List<DownloadRow>): Double? {
@@ -694,6 +710,12 @@ data class AppUiState(
     val homeFilter: HomeFilter = HomeFilter.RECENT,
     val sessionRunning: Boolean = false,
     val isSessionLoading: Boolean = false,
+    /** What the injected [com.fograin.launcher.platform.GameHost] can do. */
+    val gameCapabilities: GameCapabilities = GameCapabilities(),
+    /** i18n key of the current session stage (`game.stage.*`), or `null`. */
+    val gameStage: String? = null,
+    /** Log file of the running/last Android session, for the HUD. */
+    val gameLogPath: String? = null,
     val isInitialLoading: Boolean = true,
     val notice: Notice? = null,
     val alert: AppAlert? = null,

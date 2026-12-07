@@ -55,7 +55,7 @@ use fg_core::{Error, ErrorKind, GameConfig, LauncherConfig, Result, config};
 use fg_diag::{Analysis, BundleRequest, LogBundle, LogSourceKind, RuleSet};
 use fg_game::{
     instance::Instance,
-    launch::{GameEvent, GameProcess, LaunchOptions, LaunchPlan},
+    launch::{GameEvent, GameProcess, LaunchOptions},
     layout::Layout,
     manager::{InheritableSetting, InstanceManager, SettingValue},
     rules::RuleContext,
@@ -197,7 +197,14 @@ pub struct JavaRuntimeRow {
     pub major: Option<u32>,
     pub arch: String,
     pub home: String,
+    /// Empty for an Android pack: it has no `bin/java`.
     pub executable: String,
+    /// `desktop` or `android`.
+    pub kind: &'static str,
+    /// Android: `lib/server/libjvm.so`.
+    pub jvm_library: Option<String>,
+    /// Android: `lib/libjli.so`.
+    pub jli_library: Option<String>,
     pub source: String,
     pub managed: bool,
     pub size_bytes: u64,
@@ -225,7 +232,19 @@ impl JavaRuntimeRow {
             major: runtime.major(),
             arch: runtime.arch.to_string(),
             home: runtime.home.display().to_string(),
-            executable: runtime.executable.display().to_string(),
+            executable: runtime
+                .executable
+                .as_ref()
+                .map_or_else(String::new, |path| path.display().to_string()),
+            kind: runtime.kind.as_str(),
+            jvm_library: runtime
+                .jvm_library
+                .as_ref()
+                .map(|path| path.display().to_string()),
+            jli_library: runtime
+                .jli_library
+                .as_ref()
+                .map(|path| path.display().to_string()),
             source: runtime.source.label().to_string(),
             managed: marker.is_some(),
             size_bytes: marker.map_or(0, |marker| marker.total_bytes),
@@ -477,9 +496,11 @@ impl Service {
             "tasks.cancel" => self.tasks_cancel(&params).await,
 
             "launch.start" => self.launch_start(&params).await,
+            "launch.plan" => self.launch_plan(&params).await,
             "launch.status" => self.launch_status().await,
             "session.wait" => self.session_wait().await,
             "session.stop" => self.session_stop(&params).await,
+            "session.report" => self.session_report(&params).await,
             "game.log.recent" => self.game_log_recent(&params).await,
 
             "settings.get" => self.settings_value(),
@@ -533,6 +554,9 @@ impl Service {
             "java.install" => self.java_install(&params).await,
             "java.remove" => self.java_remove(&params).await,
             "java.policy.set" => self.java_policy_set(&params).await,
+            "runtime.pack.list" => self.runtime_pack_list().await,
+            "runtime.pack.install" => self.runtime_pack_install(&params).await,
+            "runtime.pack.remove" => self.runtime_pack_remove(&params).await,
 
             _ => Err(Error::with_detail(
                 ErrorKind::InvalidInput,

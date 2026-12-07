@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use crate::runtime::{JavaRuntime, JavaSource, executable_in};
+use crate::runtime::{JavaRuntime, JavaSource, android_jvm_library, executable_in};
 
 /// Options for [`JavaScanner`].
 #[derive(Debug, Clone)]
@@ -171,6 +171,11 @@ pub fn normalize_home(candidate: &Path) -> Option<PathBuf> {
         if bin.file_name().is_some_and(|name| name == "bin") {
             return bin.parent().map(Path::to_path_buf);
         }
+    }
+
+    // Android runtime pack: `release` + `lib/.../libjvm.so`, no executable.
+    if candidate.join("release").is_file() && android_jvm_library(candidate).is_some() {
+        return Some(candidate.to_path_buf());
     }
     None
 }
@@ -401,6 +406,51 @@ mod tests {
         assert_eq!(runtimes[0].home, home);
         assert_eq!(runtimes[0].major(), Some(21));
         assert_eq!(runtimes[0].vendor.as_deref(), Some("Test"));
+    }
+
+    #[test]
+    fn android_pack_is_discovered_without_bin_java() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let home = directory.path().join("android-jre17-arm64");
+        std::fs::create_dir_all(home.join("lib/server")).expect("lib");
+        std::fs::write(home.join("lib/server/libjvm.so"), b"jvm").expect("jvm");
+        std::fs::write(home.join("lib/libjli.so"), b"jli").expect("jli");
+        std::fs::write(
+            home.join("release"),
+            "JAVA_VERSION=\"17.0.12\"\nOS_ARCH=\"aarch64\"\n",
+        )
+        .expect("release");
+
+        let scanner = JavaScanner {
+            include_environment: false,
+            include_platform: false,
+            extra_roots: vec![directory.path().to_path_buf()],
+            max_depth: 2,
+        };
+        let runtimes = scanner.scan();
+        assert_eq!(runtimes.len(), 1);
+        assert_eq!(runtimes[0].kind, crate::runtime::JavaRuntimeKind::Android);
+        assert!(runtimes[0].executable.is_none());
+        assert_eq!(runtimes[0].major(), Some(17));
+        assert_eq!(runtimes[0].arch, crate::runtime::JavaArch::Arm64);
+        assert!(runtimes[0].jvm_library.is_some());
+        assert!(runtimes[0].jli_library.is_some());
+    }
+
+    #[test]
+    fn a_libjvm_without_release_is_not_a_runtime() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let home = directory.path().join("broken-pack");
+        std::fs::create_dir_all(home.join("lib/server")).expect("lib");
+        std::fs::write(home.join("lib/server/libjvm.so"), b"jvm").expect("jvm");
+        assert!(normalize_home(&home).is_none());
+        let scanner = JavaScanner {
+            include_environment: false,
+            include_platform: false,
+            extra_roots: vec![directory.path().to_path_buf()],
+            max_depth: 1,
+        };
+        assert!(scanner.scan().is_empty());
     }
 
     #[test]

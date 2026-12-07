@@ -5,8 +5,8 @@
 ## 功能
 
 - **版本安装**：正式版、快照、远古版本，共享 `versions/`、`libraries/`、`assets/`。
-- **加载器**：Fabric、Quilt、Forge、NeoForge、OptiFine。
-- **Java 运行时**：自动发现系统 JDK；缺失时按 Mojang 官方目录下载托管运行时（可关闭）。
+- **加载器**：Fabric、Quilt、Forge、NeoForge、OptiFine。Android 端通过内置 JVM 运行安装器处理器；Forge/NeoForge 可直接安装，启动适配仍在进行，Fabric/Quilt 可直接启动。
+- **Java 运行时**：自动发现系统 JDK；缺失时按 Mojang 官方目录下载托管运行时（可关闭）。Android 内置 Java 21，覆盖 1.20 及以上的全部版本，并可在运行时页下载 Java 17。
 - **实例**：独立游戏目录、内存/JVM 参数/分辨率覆盖、导入外部 `.minecraft`。
 - **账户**：离线账户、第三方 Yggdrasil / authlib-injector 登录，多角色切换。
 - **内容**：模组、资源包、光影、世界的启用/禁用、删除与更新检查；Modrinth 与 CurseForge（经 MCIM）下载。
@@ -15,6 +15,7 @@
 - **网络**：镜像源自动回退、断点续传、分段下载、内容寻址缓存。
 - **更新提示**：启动时异步检查 GitHub Release，右下角提示新版本并跳转到发布页。
 - **多语言**：简体中文、繁體中文、English、日本語。
+- **Android 渲染器**：GL4ES。Krypton（NG-GL4ES）与 Vulkan（Zink + Turnip）暂时隐藏，待设备验证后恢复。
 
 ## 下载与安装
 
@@ -25,7 +26,7 @@
 | Windows | `.msi` | Windows 10 及以上                        |
 | macOS   | `.dmg` | Apple 芯片（arm64）                       |
 | Linux   | `.deb` | 需要 GTK 3 与 OpenGL                     |
-| Android | `.apk` | Android 8.0（API 26）及以上，arm64 与 x86_64 |
+| Android | `.apk` | Android 8.0（API 26）及以上，arm64 |
 
 macOS 首次打开需要在
 「系统设置 → 隐私与安全性」里允许，或执行
@@ -53,9 +54,15 @@ cargo test --workspace
 ./scripts/build-jni-desktop.sh
 ./apps/compose/gradlew -p apps/compose :desktop:run
 
-# Android
-./scripts/build-android.sh
-./apps/compose/gradlew -p apps/compose :android:assembleDebug
+# Android：默认只构建 arm64-v8a（Apple 芯片模拟器直接运行 arm64 镜像）
+./scripts/fetch-android-runtime-deps.sh --abi arm64-v8a
+./scripts/build-android.sh --debug --abi arm64-v8a
+./apps/compose/gradlew -p apps/compose :android:assembleDebug -Pfograin.abi=arm64-v8a
+
+# Intel 主机上的 x86_64 模拟器：UI-only 轻量包，不含内置 JRE 与游戏 classpath
+./scripts/build-android.sh --emulator
+./apps/compose/gradlew -p apps/compose :android:assembleDebug \
+  -Pfograin.abi=x86_64 -Pfograin.slim=true
 ```
 
 测试：`./apps/compose/gradlew -p apps/compose :shared:desktopTest :desktop:test`。

@@ -230,8 +230,9 @@ mod tests {
 
     fn runtime(home: &str, major: u32, arch: JavaArch) -> JavaRuntime {
         JavaRuntime {
+            kind: crate::runtime::JavaRuntimeKind::Desktop,
             home: PathBuf::from(home),
-            executable: PathBuf::from(home).join("bin/java"),
+            executable: Some(PathBuf::from(home).join("bin/java")),
             version: Some(JavaVersion {
                 major,
                 full: format!("{major}.0.0"),
@@ -239,6 +240,8 @@ mod tests {
             arch,
             vendor: None,
             source: crate::runtime::JavaSource::ExtraRoot,
+            jvm_library: None,
+            jli_library: None,
         }
     }
 

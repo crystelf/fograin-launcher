@@ -306,6 +306,12 @@ pub(super) struct InstallStartRequest {
     pub(super) loader_kind: String,
     #[serde(default)]
     pub(super) loader_version: Option<String>,
+    /// Android: runtime home for the installer JVM.
+    #[serde(default)]
+    pub(super) java_home: Option<String>,
+    /// Android: `fograin_java` executable in the APK native directory.
+    #[serde(default)]
+    pub(super) java_launcher: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -328,6 +334,23 @@ pub(super) struct JavaRemoveRequest {
     pub id: String,
 }
 
+/// `runtime.pack.install` — installs one Android runtime pack.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RuntimePackInstallRequest {
+    pub(super) id: String,
+    /// Overrides `[android] pack_index_url` for an offline/mirror import.
+    #[serde(default)]
+    pub(super) index_url: Option<String>,
+}
+
+/// `runtime.pack.remove` — deletes an installed Android runtime pack.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RuntimePackRemoveRequest {
+    pub(super) id: String,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct LaunchStartRequest {
@@ -338,6 +361,64 @@ pub(super) struct LaunchStartRequest {
     /// instead.
     #[serde(default)]
     pub(super) username: Option<String>,
+}
+
+/// One embedded Android runtime the UI can offer to `launch.plan`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct JavaHomeCandidate {
+    /// Absolute runtime home (`release`, `lib/server/libjvm.so`).
+    pub(super) home: String,
+    /// Java feature release the runtime provides.
+    pub(super) major: u32,
+}
+
+/// `launch.plan` — builds a plan for either platform without spawning.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct LaunchPlanRequest {
+    pub(super) instance_id: String,
+    #[serde(default)]
+    pub(super) account_id: Option<String>,
+    #[serde(default)]
+    pub(super) username: Option<String>,
+    /// Renderer id from `[android] renderer`; empty uses the config.
+    #[serde(default)]
+    pub(super) renderer: Option<String>,
+    /// `Build.VERSION.SDK_INT`; `0` when the caller cannot read it.
+    #[serde(default)]
+    pub(super) api_level: u32,
+    /// Device ABI (`arm64-v8a`, `x86_64`); empty uses the host arch.
+    #[serde(default)]
+    pub(super) arch: Option<String>,
+    /// Runtime native directory; empty uses `<javaHome>/lib`.
+    #[serde(default)]
+    pub(super) native_library_dir: Option<String>,
+    /// LWJGL Android and authlib-injector jars supplied by `:android-runtime`.
+    #[serde(default)]
+    pub(super) extra_classpath: Vec<String>,
+    /// Installed runtime home; empty uses the Java selection.
+    #[serde(default)]
+    pub(super) java_home: Option<String>,
+    /// Android: every bundled/installed runtime. The core picks the smallest
+    /// one that satisfies the version's required Java major.
+    #[serde(default)]
+    pub(super) java_homes: Vec<JavaHomeCandidate>,
+}
+
+/// `session.report` — records an Android game session that ran in `:game`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SessionReportRequest {
+    pub(super) instance_id: String,
+    #[serde(default)]
+    pub(super) exit_code: Option<i32>,
+    #[serde(default)]
+    pub(super) play_seconds: u64,
+    #[serde(default)]
+    pub(super) log_path: Option<String>,
+    #[serde(default)]
+    pub(super) renderer: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
