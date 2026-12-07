@@ -116,6 +116,9 @@ javac --release 17 \
   -cp "$LIBS/jars/fograin-pojav-glfw.jar:$LIBS/jars/lwjgl-$LWJGL_VERSION.jar:$LIBS/jars/lwjgl-opengl-$LWJGL_VERSION.jar:$LIBS/jars/lwjgl-glfw-$LWJGL_VERSION.jar" \
   -d "$PROBE_CLASSES" "$ROOT/apps/compose/android-runtime/src/main/pojav-probe/PojavProbe.java"
 jar cf "$LIBS/jars/pojav-probe.jar" -C "$PROBE_CLASSES" .
+# The test APK picks the probe up from androidTest/assets; a fresh checkout
+# has no empty directory, so create it before the copy.
+mkdir -p "$ROOT/apps/compose/android/src/androidTest/assets"
 cp "$LIBS/jars/pojav-probe.jar" "$ROOT/apps/compose/android/src/androidTest/assets/"
 
 echo "==> staging game classpath"
