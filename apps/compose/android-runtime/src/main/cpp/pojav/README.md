@@ -17,8 +17,9 @@ Changes against upstream:
   `JREUtils`/`CallbackBridge` Android classes.
 - `setupBridgeWindow` releases a previous `ANativeWindow` and ignores a null
   surface, so `TextureView` recreation cannot pin a dead buffer queue.
-- Added `preloadRenderer` (global `dlopen`, the step PojavLauncher performs
-  before creating the JVM) and read-only `isInputReady`/`isGrabbing`/frame
-  counter entry points for the Compose overlay.
+- Krypton runs its EGL capability probe with the game environment applied,
+  before Pojav initializes the game display. GL4ES loads once the game context
+  is current. The Compose overlay reads `isInputReady`, `isGrabbing` and the
+  frame counter through JNI.
 - `native_hooks/` (bytehook exit/chmod hooks) is omitted: Fograin controls its
   own process lifecycle and does not ship bytehook.

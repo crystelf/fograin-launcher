@@ -66,9 +66,8 @@ target_link_options(fograin_glshim PRIVATE
 #
 # The Android game JVM no longer owns a bespoke GLFW/EGL hand-off. `pojavexec`
 # is the PojavLauncher backend (LGPL-3.0) that runs in both VMs of the `:game`
-# process: the ART side publishes the `Surface`, forwards touch/key events and
-# (for Krypton/GL4ES) preloads the renderer into the global symbol scope; the
-# game JVM binds `org.lwjgl.glfw.GLFW` to the `pojav*` entry points and gets a
+# process: the ART side publishes the `Surface` and forwards touch/key events.
+# The game JVM binds `org.lwjgl.glfw.GLFW` to the `pojav*` entry points and gets a
 # real EGL window surface plus the dequeue/pump input model Minecraft expects.
 #
 # Only the JNI class names and the lifecycle hardenings differ from upstream;

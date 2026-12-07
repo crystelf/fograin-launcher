@@ -46,10 +46,6 @@ object PojavBridge {
     @JvmStatic
     external fun releaseBridgeWindow()
 
-    /** Maps a renderer library before the JVM starts. */
-    @JvmStatic
-    external fun preloadRenderer(path: String): Boolean
-
     // --- State ------------------------------------------------------------
 
     /** True once the game called `glfwPollEvents` and consumes input. */

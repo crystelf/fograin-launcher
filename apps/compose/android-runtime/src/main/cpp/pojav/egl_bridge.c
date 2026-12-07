@@ -115,28 +115,16 @@ Java_com_fograin_launcher_runtime_PojavBridge_releaseBridgeWindow(ABI_COMPAT JNI
     }
 }
 
-/// Maps a renderer before the JVM starts; LWJGL later opens the same handle.
-JNIEXPORT jboolean JNICALL
-Java_com_fograin_launcher_runtime_PojavBridge_preloadRenderer(JNIEnv *env,
-                                                           ABI_COMPAT jclass clazz,
-                                                           jstring path) {
-    if (path == NULL) {
-        return JNI_FALSE;
+static bool preload_krypton(void) {
+    const char *const libraries[] = {"libspirv-cross-c-shared.so", "libng_gl4es.so"};
+    for (size_t i = 0; i < sizeof(libraries) / sizeof(libraries[0]); i++) {
+        // Keep renderer symbols local to avoid interposing Android's HWUI.
+        if (dlopen(libraries[i], RTLD_NOW | RTLD_LOCAL) == NULL) {
+            printf("EGLBridge: dlopen(%s) failed: %s\n", libraries[i], dlerror());
+            return false;
+        }
     }
-    const char *value = (*env)->GetStringUTFChars(env, path, NULL);
-    if (value == NULL) {
-        return JNI_FALSE;
-    }
-    // Local load: the renderer exports libc++/GL symbols that would
-    // interpose HWUI in this process.
-    void *handle = dlopen(value, RTLD_NOW | RTLD_LOCAL);
-    if (handle == NULL) {
-        printf("EGLBridge: dlopen(%s) failed: %s\n", value, dlerror());
-    } else {
-        printf("EGLBridge: renderer preloaded: %s\n", value);
-    }
-    (*env)->ReleaseStringUTFChars(env, path, value);
-    return handle != NULL ? JNI_TRUE : JNI_FALSE;
+    return true;
 }
 
 JNIEXPORT jboolean JNICALL
@@ -242,6 +230,13 @@ int pojavInitOpenGL() {
     } else {
         printf("EGLBridge: unsupported POJAV_RENDERER=%s\n", renderer);
         return -1;
+    }
+    const char *fograin_renderer = getenv("FOGRAIN_RENDERER");
+    if (fograin_renderer != NULL && strcmp(fograin_renderer, "krypton") == 0) {
+        // Krypton's constructor makes a temporary EGL context current and
+        // terminates its display. Let it finish before creating the game EGL
+        // display, with the launch environment already applied.
+        if (!preload_krypton()) return -1;
     }
     if (!br_init()) {
         printf("EGLBridge: renderer bridge init failed\n");

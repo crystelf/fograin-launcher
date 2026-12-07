@@ -145,30 +145,6 @@ class GameActivity : ComponentActivity() {
         // must be loaded in this VM before the surface arrives so its
         // `JNI_OnLoad` can register the ART-side natives.
         PojavBridge.install(this)
-        // Krypton/GL4ES initialize EGL in their constructors, so map the
-        // renderer before Compose creates HWUI's display.
-        val initialPlan = plan
-        if (initialPlan != null && initialPlan.platform == "android") {
-            // Krypton needs SPIRV-Cross before its shader translation starts.
-            if (initialPlan.renderer == "krypton") {
-                PojavBridge.preloadRenderer(
-                    File(applicationInfo.nativeLibraryDir, "libspirv-cross-c-shared.so").absolutePath,
-                )
-            }
-            // GL4ES initializes EGL in an unsafe constructor; load it after
-            // the context exists instead of preloading it here.
-            val rendererLibrary = if (initialPlan.renderer == "gl4es") {
-                null
-            } else {
-                initialPlan.env["FOGRAIN_GL_LIB"]
-            }
-            if (rendererLibrary != null) {
-                val path = File(applicationInfo.nativeLibraryDir, rendererLibrary).absolutePath
-                if (!PojavBridge.preloadRenderer(path)) {
-                    Log.w("GameActivity", "renderer preload failed: $path")
-                }
-            }
-        }
         instanceName = intent.getStringExtra(EXTRA_INSTANCE_NAME).orEmpty()
         versionLine = intent.getStringExtra(EXTRA_VERSION_LINE).orEmpty()
         loaderKind = intent.getStringExtra(EXTRA_LOADER_KIND).orEmpty().ifBlank { "vanilla" }

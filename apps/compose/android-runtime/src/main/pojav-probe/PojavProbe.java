@@ -16,9 +16,9 @@ public final class PojavProbe {
     }
 
     public static void main(String[] args) {
-        System.out.println("probe: glfwInit=" + GLFW.glfwInit());
-        if (!GLFW.glfwInit()) {
-            System.out.println("probe: glfw-init-failed");
+        boolean initialized = GLFW.glfwInit();
+        System.out.println("probe: glfwInit=" + initialized);
+        if (!initialized) {
             return;
         }
         GLFW.glfwWindowHint(GLFW.GLFW_CLIENT_API, GLFW.GLFW_OPENGL_API);

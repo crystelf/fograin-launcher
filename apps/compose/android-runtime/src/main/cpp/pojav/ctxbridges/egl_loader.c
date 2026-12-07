@@ -1,11 +1,11 @@
 //
 // Created by maks on 21.09.2022.
 //
+#include <android/log.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <dlfcn.h>
 #include "egl_loader.h"
-#include "loader_dlopen.h"
 
 EGLBoolean (*eglMakeCurrent_p) (EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLContext ctx);
 EGLBoolean (*eglDestroyContext_p) (EGLDisplay dpy, EGLContext ctx);
@@ -32,8 +32,14 @@ EGLBoolean (*eglQuerySurface_p)( 	EGLDisplay display,
 __eglMustCastToProperFunctionPointerType (*eglGetProcAddress_p) (const char *procname);
 
 bool dlsym_EGL() {
-    void* dl_handle = loader_dlopen(getenv("POJAVEXEC_EGL"),"libEGL.so", RTLD_LOCAL|RTLD_LAZY);
-    if(dl_handle == NULL) return false;
+    const char *library = getenv("POJAVEXEC_EGL");
+    if (library == NULL || library[0] == '\0') library = "libEGL.so";
+    // A desktop GL backend cannot continue on Android's GLES-only EGL.
+    void *dl_handle = dlopen(library, RTLD_LOCAL | RTLD_NOW);
+    if (dl_handle == NULL) {
+        __android_log_print(ANDROID_LOG_ERROR, "EGLBridge", "dlopen(%s) failed: %s", library, dlerror());
+        return false;
+    }
     eglGetProcAddress_p = dlsym(dl_handle, "eglGetProcAddress");
     if(eglGetProcAddress_p == NULL) {
         printf("%s\n", dlerror());

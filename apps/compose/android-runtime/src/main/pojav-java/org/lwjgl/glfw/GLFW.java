@@ -985,7 +985,9 @@ public class GLFW
     public static long glfwCreateWindow(int width, int height, CharSequence title, long monitor, long share) {
         // Create an ACTUAL EGL context
         long ptr = nglfwCreateContext(share);
-        //nativeEglMakeCurrent(ptr);
+        if (ptr == NULL) {
+            return NULL;
+        }
         GLFWWindowProperties win = new GLFWWindowProperties();
         // win.width = width;
         // win.height = height;
