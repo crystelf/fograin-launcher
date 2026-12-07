@@ -1067,7 +1067,8 @@ fn android_settings_round_trip_and_clamp() {
             )
             .await
             .expect("set");
-        assert_eq!(updated["settings"]["android"]["renderer"], json!("zink"));
+        // 0.2.0 pins the renderer to GL4ES; a stale id is accepted but not kept.
+        assert_eq!(updated["settings"]["android"]["renderer"], json!("gl4es"));
         assert_eq!(
             updated["settings"]["android"]["resolutionScale"],
             json!(1.0)
@@ -1075,7 +1076,7 @@ fn android_settings_round_trip_and_clamp() {
         assert_eq!(updated["settings"]["android"]["showFps"], json!(true));
 
         let read = service.rpc("settings.get", json!({})).await.expect("get");
-        assert_eq!(read["android"]["renderer"], json!("zink"));
+        assert_eq!(read["android"]["renderer"], json!("gl4es"));
     });
 }
 

@@ -16,8 +16,8 @@ never link against it.
 - Load the runtime pack's `libjvm.so` and create the JVM on a dedicated thread
   (`JNI_CreateJavaVM`; `JLI_Launch` is opt-in with `FOGRAIN_USE_JLI=1`).
 - Create and maintain the `EGLSurface` backed by the game `TextureView`.
-- Expose renderer selection (GL4ES by default) and GL vendor/renderer/version
-  strings.
+- Expose the GL vendor/renderer/version strings and the renderer used for the
+  session (GL4ES is the only one exposed in 0.2.0).
 - Redirect the game's `stdout`/`stderr` into the session log.
 - Own the native input queue, its key/mouse/cursor state and the frame counter
   consumed by the in-game HUD.
@@ -126,15 +126,13 @@ the real launcher UI ("Play" → `GameActivity`).
   `EGLContext`, so rotation and split-screen no longer restart the JVM.
 - The control editor, gamepad and gyroscope mapping are M4/M5; M3 ships the
   default layout and the touch/mouse/keyboard path.
-- Renderer selection is a launcher setting and takes effect on the next launch;
-  the debug drawer is read-only.
+- 0.2.0 fixes the renderer to GL4ES. Krypton (NG-GL4ES) and Zink with Turnip
+  remain packaged but are hidden until they pass device validation; the
+  environment mapping stays in `fg-game::launch` for their return.
 - GL4ES 1.1.6 needs the shader patch for Minecraft 1.20's GLSL 150 shaders;
   the Minecraft jar itself is never modified.
 - JRE 21 is bundled (`assets/runtime/jre21.zip`); JRE 17 is available as a
   downloadable runtime pack for older modpacks.
-- Krypton (NG-GL4ES) is the default renderer; GL4ES is selectable. Zink with
-  Turnip is packaged but experimental and only enabled on Adreno devices with
-  a system Vulkan loader.
 - Forge/NeoForge installers run through `libfograin_java.so`, a standalone
   `java`-compatible launcher in the APK native directory.
 - OpenAL is the FCL `libopenal.so`; sound initialization works on the emulator.

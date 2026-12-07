@@ -73,7 +73,7 @@ class MinecraftSmokeTest {
             "--add-opens=jdk.unsupported/sun.misc=ALL-UNNAMED",
             "-Djava.library.path=$nativeDir",
             "-Dorg.lwjgl.librarypath=$nativeDir",
-            "-Dorg.lwjgl.opengl.libname=libng_gl4es.so",
+            "-Dorg.lwjgl.opengl.libname=libgl4es.so",
             "-Dorg.lwjgl.openal.libname=libopenal.so",
             "-Dorg.lwjgl.system.DisableFunctionChecks=true",
             "-Dorg.lwjgl.opengl.maxVersion=2.1",
@@ -105,8 +105,11 @@ class MinecraftSmokeTest {
             gameArgs = gameArgs.toList(),
             env = mapOf(
                 "LD_LIBRARY_PATH" to nativeDir,
+                "FOGRAIN_RENDERER" to "gl4es",
                 "LIBGL_ES" to "3",
                 "LIBGL_GL" to "31",
+                "LIBGL_MIPMAP" to "3",
+                "LIBGL_NORMALIZE" to "1",
                 "LIBGL_NOINTOVLHACK" to "1",
                 "LIBGL_NOERROR" to "1",
             ),
@@ -115,7 +118,7 @@ class MinecraftSmokeTest {
             assetsDir = assets.absolutePath,
             gameDir = instanceDir.absolutePath,
             logFile = logFile.absolutePath,
-            renderer = "krypton",
+            renderer = "gl4es",
         )
         val planFile = File(context.filesDir, "m2-plan.json").apply {
             writeText(Json.encodeToString(CoreLaunchPlanResponse(plan = plan)))

@@ -53,7 +53,9 @@ class AndroidGameHost(
 ) : GameHost {
     override val capabilities: GameCapabilities = GameCapabilities(
         embeddedRuntime = true,
-        rendererSelection = true,
+        // 0.2.0 ships GL4ES only; the picker returns when the other backends
+        // are validated again.
+        rendererSelection = false,
         touchControls = true,
         inGameSettings = true,
     )
@@ -107,7 +109,7 @@ class AndroidGameHost(
         }.onFailure { Log.w(TAG, "settings.get failed; using defaults", it) }.getOrNull()
         val renderer = request.renderer
             ?: launcherSettings?.android?.renderer
-            ?: "krypton"
+            ?: "gl4es"
         if (renderer == "zink" && !supportsZink()) {
             // Mesa's EGL links against private platform libraries that are
             // only reachable through Turnip's namespace hook on Adreno. On

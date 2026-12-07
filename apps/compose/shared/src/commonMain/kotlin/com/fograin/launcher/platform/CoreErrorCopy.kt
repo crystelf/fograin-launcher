@@ -48,7 +48,7 @@ internal fun coreErrorCopy(messageKey: String, detail: String?): String =
         "error.launch.plan_failed" -> "无法生成启动计划，请确认实例已经安装完成。"
         "error.launch.game_process_died" -> "游戏进程意外结束，请查看日志。"
         "error.game.runtime_unavailable" -> "游戏运行时尚未接通，无法启动。"
-        "error.game.zink_unsupported" -> "Vulkan/Zink 目前只在 Adreno GPU 且系统有 Vulkan 加载器时可用；请改用 Krypton 或 GL4ES。"
+        "error.game.zink_unsupported" -> "Vulkan/Zink 目前只在 Adreno GPU 且系统有 Vulkan 加载器时可用；请改用 GL4ES。"
         "error.launch.forge_unsupported" -> "当前 Android 版本可以安装 Forge/NeoForge，但启动适配尚未完成；请使用 Fabric/Quilt，或等待后续更新。"
         "error.game.graphics_unavailable" -> "无法创建游戏的图形上下文，请确认设备支持 OpenGL ES 2.0。"
         "error.game.graphics_lost" -> "图形上下文丢失，请重新启动游戏。"

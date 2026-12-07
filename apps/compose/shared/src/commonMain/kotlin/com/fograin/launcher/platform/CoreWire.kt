@@ -149,7 +149,7 @@ data class CoreLauncherSettings(
 /** `[android]` section; ignored by desktop builds. */
 @Serializable
 data class CoreAndroidSettings(
-    val renderer: String = "krypton",
+    val renderer: String = "gl4es",
     val runtimeId: String = "",
     val resolutionScale: Float = 1f,
     val maxRefreshRate: Boolean = true,

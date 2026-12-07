@@ -15,7 +15,7 @@
 - **网络**：镜像源自动回退、断点续传、分段下载、内容寻址缓存。
 - **更新提示**：启动时异步检查 GitHub Release，右下角提示新版本并跳转到发布页。
 - **多语言**：简体中文、繁體中文、English、日本語。
-- **Android 渲染器**：默认 Krypton（NG-GL4ES），可选 GL4ES 与 Vulkan（Zink + Turnip，实验性，仅 Adreno）。
+- **Android 渲染器**：GL4ES。Krypton（NG-GL4ES）与 Vulkan（Zink + Turnip）暂时隐藏，待设备验证后恢复。
 
 ## 下载与安装
 

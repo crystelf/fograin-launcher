@@ -171,6 +171,13 @@ impl LauncherConfig {
     }
 }
 
+/// Renderer exposed by the 0.2.0 build.
+///
+/// Krypton (NG-GL4ES) and Zink stay implemented, packaged and listed in
+/// [`AndroidConfig::RENDERERS`], but 0.2.0 only signs off on GL4ES. Keeping the
+/// id here lets the config and the launch planner agree on the pinned backend.
+pub const DEFAULT_ANDROID_RENDERER: &str = "gl4es";
+
 /// `[android]` — options that only affect the embedded Android runtime.
 ///
 /// Renderers are ids, not library names: the mapping to `libng_gl4es.so` /
@@ -179,7 +186,7 @@ impl LauncherConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AndroidConfig {
-    /// `krypton` (default), `gl4es` or `zink` (Vulkan/Turnip).
+    /// `gl4es`; the other ids are normalized to it until they are re-exposed.
     pub renderer: String,
     /// Pinned runtime pack id; empty selects the pack matching the version.
     pub runtime_id: String,
@@ -207,7 +214,7 @@ pub struct AndroidConfig {
 impl Default for AndroidConfig {
     fn default() -> Self {
         Self {
-            renderer: "krypton".to_string(),
+            renderer: DEFAULT_ANDROID_RENDERER.to_string(),
             runtime_id: String::new(),
             resolution_scale: 1.0,
             max_refresh_rate: true,
@@ -238,7 +245,10 @@ impl AndroidConfig {
 
     /// Clamps numeric fields and normalizes enum-like strings.
     pub fn normalize(&mut self) {
-        self.renderer = normalize_choice(&self.renderer, Self::RENDERERS, "krypton");
+        // 0.2.0 exposes GL4ES only. Accept the other ids in the file but never
+        // launch them: a config written before the pin must not select a
+        // backend this build does not validate on shipping devices.
+        self.renderer = DEFAULT_ANDROID_RENDERER.to_string();
         self.gesture_mode = normalize_choice(&self.gesture_mode, Self::GESTURE_MODES, "build");
         self.long_press_action =
             normalize_choice(&self.long_press_action, Self::LONG_PRESS_ACTIONS, "attack");
@@ -862,13 +872,32 @@ timeout_secs = 20
     #[test]
     fn android_section_defaults_are_sane() {
         let config = LauncherConfig::new();
-        assert_eq!(config.android.renderer, "krypton");
+        assert_eq!(config.android.renderer, "gl4es");
         assert_eq!(config.android.gesture_mode, "build");
         assert_eq!(config.android.long_press_action, "attack");
         assert!((config.android.resolution_scale - 1.0).abs() < f32::EPSILON);
         assert!((config.android.mouse_speed - 1.0).abs() < f32::EPSILON);
         assert!(config.android.keep_screen_on);
         assert!(config.android.pack_index_url.is_empty());
+    }
+
+    #[test]
+    fn android_section_pins_the_renderer_to_gl4es() {
+        // A config from a build that exposed Krypton must not keep launching
+        // a backend the 0.2.0 APK hides.
+        let mut config = AndroidConfig {
+            renderer: "KRYPTON".to_string(),
+            ..AndroidConfig::default()
+        };
+        config.normalize();
+        assert_eq!(config.renderer, "gl4es");
+
+        let mut config = AndroidConfig {
+            renderer: "zink".to_string(),
+            ..AndroidConfig::default()
+        };
+        config.normalize();
+        assert_eq!(config.renderer, "gl4es");
     }
 
     #[test]
@@ -879,7 +908,7 @@ timeout_secs = 20
             config_path(&root),
             r#"
 [android]
-renderer = "GL4ES"
+renderer = "ZINK"
 resolution_scale = 4.0
 mouse_speed = 0.0
 cursor_speed = 99.0

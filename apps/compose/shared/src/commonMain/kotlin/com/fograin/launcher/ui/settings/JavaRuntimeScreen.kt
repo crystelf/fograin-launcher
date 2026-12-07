@@ -211,17 +211,27 @@ fun JavaRuntimeScreen(
                                 style = MaterialTheme.typography.bodyLarge,
                                 modifier = Modifier.weight(1f),
                             )
-                            DropdownField(
-                                value = rendererLabel(state.settingsWindow.android.renderer),
-                                options = listOf(
-                                    "Krypton" to { model.settings.setAndroidRenderer("krypton") },
-                                    "Vulkan (Zink + Turnip)" to {
-                                        model.settings.setAndroidRenderer("zink")
-                                    },
-                                    "GL4ES" to { model.settings.setAndroidRenderer("gl4es") },
-                                ),
-                                enabled = java.androidPackTaskId == null,
-                            )
+                            if (state.gameCapabilities.rendererSelection) {
+                                DropdownField(
+                                    value = rendererLabel(state.settingsWindow.android.renderer),
+                                    options = listOf(
+                                        "Krypton" to { model.settings.setAndroidRenderer("krypton") },
+                                        "Vulkan (Zink + Turnip)" to {
+                                            model.settings.setAndroidRenderer("zink")
+                                        },
+                                        "GL4ES" to { model.settings.setAndroidRenderer("gl4es") },
+                                    ),
+                                    enabled = java.androidPackTaskId == null,
+                                )
+                            } else {
+                                // 0.2.0 pins GL4ES; showing a one-item picker
+                                // would imply a choice that does not exist.
+                                Text(
+                                    text = rendererLabel(state.settingsWindow.android.renderer),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                         Spacer(Modifier.height(10.dp))
                         Text(

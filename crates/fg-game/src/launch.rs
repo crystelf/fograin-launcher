@@ -80,29 +80,23 @@ impl Default for LaunchOptions {
     }
 }
 
-/// Renderer ids the Android runtime understands (`[android] renderer`).
+/// Renderer ids the Android runtime implements (`[android] renderer`).
+///
+/// Only [`DEFAULT_ANDROID_RENDERER`] is exposed in 0.2.0; the other ids stay
+/// listed so their environment mapping remains documented for a later release.
 pub const ANDROID_RENDERERS: &[&str] = &["krypton", "gl4es", "zink"];
 
-/// Renderer used when the configuration is empty or names an unknown backend.
-///
-/// Krypton (NG-GL4ES) is the community successor of GL4ES: it keeps the
-/// GL→GLES model that works on every Android GPU while handling 1.20+ shaders
-/// better. It is the default the APK ships.
-pub const DEFAULT_ANDROID_RENDERER: &str = "krypton";
+pub use fg_core::DEFAULT_ANDROID_RENDERER;
 
-/// Normalizes a renderer id, falling back to GL4ES.
+/// Normalizes a renderer id to the backend this release ships.
 ///
-/// An unknown value must not fail the launch: a config written by a newer
-/// build (or a hand-edited `launcher.toml`) should still start the game with
-/// the most compatible backend.
+/// 0.2.0 exposes GL4ES only. Krypton and Zink stay implemented in
+/// [`renderer_environment`] but are hidden until they pass device validation,
+/// so every request is pinned here rather than merely defaulted. Re-enable a
+/// backend by matching on the id again after validating it.
 #[must_use]
-pub fn normalize_renderer(value: &str) -> &'static str {
-    let value = value.trim().to_ascii_lowercase();
-    ANDROID_RENDERERS
-        .iter()
-        .copied()
-        .find(|id| *id == value)
-        .unwrap_or(DEFAULT_ANDROID_RENDERER)
+pub fn normalize_renderer(_value: &str) -> &'static str {
+    DEFAULT_ANDROID_RENDERER
 }
 
 /// Desktop GL library and EGL library names for a renderer.
@@ -125,9 +119,9 @@ fn renderer_libraries(renderer: &str) -> (&'static str, &'static str) {
 
 /// Environment variables that select the renderer inside the embedded JVM.
 ///
-/// Krypton is the default because it keeps GL4ES' device coverage while
-/// handling 1.20+ shaders; the variables are read by the GLFW/EGL stubs and
-/// never enter the cross-platform configuration.
+/// 0.2.0 pins GL4ES, so the Krypton/Zink branches below are dormant but kept
+/// for when those backends are validated and exposed again; the variables are
+/// read by the GLFW/EGL stubs and never enter the cross-platform configuration.
 ///
 /// `native_library_dir` and `game_dir` are Android paths the renderer needs
 /// (the Turnip ICD JSON and Mesa's shader cache); the function stays pure for
@@ -2698,6 +2692,7 @@ mod tests {
         AndroidLaunchOptions {
             arch: JavaArch::Arm64,
             api_level: 34,
+            // A stale id must still produce a GL4ES plan.
             renderer: "krypton".to_string(),
             extra_classpath: vec![runtime_jar],
             native_library_dir: native,
@@ -2747,7 +2742,7 @@ mod tests {
         assert!(plan.program.is_none());
         assert!(plan.jvm_library.as_ref().is_some_and(|path| path.is_file()));
         assert!(plan.jli_library.is_some());
-        assert_eq!(plan.renderer.as_deref(), Some("krypton"));
+        assert_eq!(plan.renderer.as_deref(), Some("gl4es"));
         assert_eq!(
             plan.env.get("POJAV_RENDERER").map(String::as_str),
             Some("opengles3")
@@ -2776,7 +2771,7 @@ mod tests {
         assert!(joined.contains("-Dos.name=Linux"));
         assert!(joined.contains("-Dos.version=Android-34"));
         assert!(joined.contains("-Djava.awt.headless=true"));
-        assert!(joined.contains("-Dorg.lwjgl.opengl.libname=libng_gl4es.so"));
+        assert!(joined.contains("-Dorg.lwjgl.opengl.libname=libgl4es.so"));
         assert!(joined.contains("-Dorg.lwjgl.egl.libname=libEGL.so"));
         assert!(joined.contains("-Dorg.lwjgl.vulkan.libname=libvulkan.so"));
         assert!(joined.contains("-Dglfwstub.initEgl=false"));
@@ -2803,12 +2798,12 @@ mod tests {
         assert!(!joined.contains("-XstartOnFirstThread"));
         assert_eq!(
             plan.env.get("FOGRAIN_RENDERER").map(String::as_str),
-            Some("krypton")
+            Some("gl4es")
         );
         assert_eq!(plan.env.get("LIBGL_ES").map(String::as_str), Some("3"));
         assert_eq!(
             plan.env.get("FOGRAIN_GL_LIB").map(String::as_str),
-            Some("libng_gl4es.so")
+            Some("libgl4es.so")
         );
         assert_eq!(plan.env.get("LIBGL_GL").map(String::as_str), Some("31"));
         assert!(plan.env.contains_key("LD_LIBRARY_PATH"));
@@ -2886,17 +2881,20 @@ mod tests {
     }
 
     #[test]
-    fn renderer_normalization_is_stable() {
-        assert_eq!(normalize_renderer(""), DEFAULT_ANDROID_RENDERER);
-        assert_eq!(normalize_renderer("GL4ES"), "gl4es");
-        assert_eq!(normalize_renderer("zink"), "zink");
-        assert_eq!(normalize_renderer("unknown"), DEFAULT_ANDROID_RENDERER);
-        assert_eq!(normalize_renderer("angle"), DEFAULT_ANDROID_RENDERER);
+    fn renderer_normalization_pins_gl4es() {
+        for id in ["", "GL4ES", "krypton", "zink", "unknown", "angle"] {
+            assert_eq!(normalize_renderer(id), DEFAULT_ANDROID_RENDERER, "{id}");
+        }
+        assert_eq!(DEFAULT_ANDROID_RENDERER, "gl4es");
         let native = Path::new("/native");
         let game = Path::new("/game");
         assert_eq!(
             renderer_environment("zink", native, game)["FOGRAIN_RENDERER"],
-            "zink"
+            "gl4es"
+        );
+        assert_eq!(
+            renderer_environment("krypton", native, game)["FOGRAIN_GL_LIB"],
+            "libgl4es.so"
         );
     }
 
