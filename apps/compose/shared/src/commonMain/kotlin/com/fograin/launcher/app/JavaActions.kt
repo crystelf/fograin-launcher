@@ -113,16 +113,26 @@ class JavaActions(private val model: AppModel) {
         // Android runtime packs are a separate inventory: they are not JDKs
         // and never appear in the Mojang catalog.
         if (model.state.value.gameCapabilities.embeddedRuntime) {
+            // The APK's own runtimes are not in the core's pack index, and the
+            // index fetch is network-bound. Extract and publish them first so
+            // a slow or unreachable catalog cannot hide runtimes that already
+            // exist on the device.
+            val bundledRows = withContext(Dispatchers.IO) {
+                runCatching { ensureBundledJavaRuntimes() }.getOrDefault(emptyList())
+            }.map { it.toPackMarker() }
+            if (current != generation) return
+            if (bundledRows.isNotEmpty()) {
+                model.setState {
+                    it.copy(
+                        java = it.java.copy(
+                            androidInstalled = (bundledRows + it.java.androidInstalled)
+                                .distinctBy { row -> row.id },
+                        ),
+                    )
+                }
+            }
             try {
                 val packs = model.core.rpc("runtime.pack.list").decode<CoreAndroidPackList>()
-                // The APK's own runtimes are not in the core's pack index;
-                // merge them here so the page can show "内置 Java 21" before
-                // the user has ever launched a game.
-                val bundled = withContext(Dispatchers.IO) {
-                    runCatching { ensureBundledJavaRuntimes() }.getOrDefault(emptyList())
-                }
-                if (current != generation) return
-                val bundledRows = bundled.map { it.toPackMarker() }
                 val alreadyBundled: (com.fograin.launcher.platform.CoreAndroidPack) -> Boolean = { pack ->
                     bundledRows.any { row -> row.major == pack.major && row.arch == pack.arch }
                 }

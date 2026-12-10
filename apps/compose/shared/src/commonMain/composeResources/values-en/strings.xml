@@ -283,7 +283,7 @@
     <string name="settings_dynamic_color_supported">Material You colors generated from the wallpaper (Android 12+)</string>
     <string name="settings_dynamic_color_unsupported">Requires Android 12 or newer</string>
     <string name="settings_java_title">Java runtimes</string>
-    <string name="settings_java_body">Official runtimes are downloaded into the data folder and shared by every instance.</string>
+    <string name="settings_java_body">Manage bundled and downloaded runtimes here; the launcher picks one for each game.</string>
     <string name="settings_java_installed">Installed runtimes</string>
     <string name="settings_java_discovered">%1$d runtimes found</string>
     <string name="settings_java_managed">%1$d managed by the launcher</string>
@@ -316,7 +316,7 @@
     <string name="java_back">Back to settings</string>
     <string name="java_unsupported">No official Java runtime can be downloaded on this platform. Install a system JDK on desktop; Android uses the bundled runtime or runtime packs.</string>
     <string name="java_auto_download">Download missing runtimes</string>
-    <string name="java_auto_download_body">Complete the matching Java automatically when installing a loader or launching; when off, only discovered runtimes are used.</string>
+    <string name="java_auto_download_body">Downloads the required Java automatically for loaders and game launches.</string>
     <string name="java_installed_title">Installed</string>
     <string name="java_installed_count">%1$d runtimes</string>
     <string name="java_available_title">Available</string>
@@ -969,26 +969,17 @@
     <string name="game_process_died">The game process ended unexpectedly. Check the log.</string>
     <string name="game_jvm_failed">Failed to start the Java runtime.</string>
     <string name="android_runtime_title">Android runtime</string>
-    <string name="android_runtime_body">The game uses a bundled Android OpenJDK. Java 21 is required for 1.20.5 and newer; Java 17 works for 1.20.4 and older.</string>
     <string name="android_runtime_empty">No runtime is available; bundled runtimes are unpacked on first use.</string>
     <string name="android_runtime_bundled">Bundled</string>
     <string name="android_runtime_extracting">Unpacks on first use</string>
-    <string name="android_runtime_java_requirements">Versions and Java</string>
-    <string name="android_runtime_req_modern">1.20.5 and newer</string>
-    <string name="android_runtime_req_legacy">1.17 – 1.20.4</string>
-    <string name="android_runtime_req_old">1.16.5 and older</string>
-    <string name="android_runtime_req_java">Java %1$d</string>
-    <string name="android_runtime_index_unset">No runtime index URL is configured ([android] pack_index_url).</string>
     <string name="android_runtime_install">Download</string>
     <string name="android_runtime_installing">Downloading…</string>
-    <string name="android_runtime_installed">Installed</string>
     <string name="android_runtime_remove">Remove</string>
     <string name="android_runtime_delete_title">Remove Android runtime?</string>
     <string name="android_runtime_delete_body">You will need to download %1$s again before launching the game.</string>
     <string name="android_runtime_version">Version %1$s</string>
-    <string name="android_runtime_index_error">Index unavailable: %1$s</string>
+    <string name="android_runtime_index_error">Downloadable runtimes are unavailable right now; bundled runtimes still work.</string>
     <string name="android_runtime_renderer">Renderer</string>
-    <string name="android_runtime_defaults">The first launch applies mobile graphics defaults (view distance 3, simulation distance 5); change them in the game afterwards.</string>
     <string name="game_gl_info">Graphics</string>
     <string name="game_graphics_failed">Graphics initialization failed. Check the log.</string>
 

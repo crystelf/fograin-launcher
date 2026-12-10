@@ -48,9 +48,7 @@ import com.fograin.launcher.platform.CoreAndroidPack
 import com.fograin.launcher.platform.CoreAndroidPackMarker
 import com.fograin.launcher.platform.CoreJavaCatalogEntry
 import com.fograin.launcher.platform.CoreJavaRuntime
-import com.fograin.launcher.platform.coreErrorCopy
 import com.fograin.launcher.resources.*
-import com.fograin.launcher.ui.components.DropdownField
 import com.fograin.launcher.ui.components.PageHeader
 import com.fograin.launcher.ui.components.ThinProgressBar
 import org.jetbrains.compose.resources.stringResource
@@ -171,36 +169,18 @@ fun JavaRuntimeScreen(
                 item {
                     SectionTitle(
                         title = stringResource(Res.string.android_runtime_title),
-                        trailing = null,
+                        trailing = stringResource(
+                            Res.string.java_installed_count,
+                            java.androidInstalled.size,
+                        ),
                     )
                 }
                 item {
                     JavaCard {
-                        Text(
-                            text = stringResource(Res.string.android_runtime_java_requirements),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        JavaRequirementRow(
-                            stringResource(Res.string.android_runtime_req_modern),
-                            stringResource(Res.string.android_runtime_req_java, 21),
-                        )
-                        JavaRequirementRow(
-                            stringResource(Res.string.android_runtime_req_legacy),
-                            stringResource(Res.string.android_runtime_req_java, 17),
-                        )
-                        JavaRequirementRow(
-                            stringResource(Res.string.android_runtime_req_old),
-                            stringResource(Res.string.android_runtime_req_java, 8),
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = stringResource(Res.string.android_runtime_body),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(12.dp))
+                        // 0.2.0 ships GL4ES only. TODO(android): re-expose
+                        // Krypton and Vulkan (Zink) once they pass device
+                        // validation; until then showing a picker would offer
+                        // backends the game cannot start.
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -211,67 +191,34 @@ fun JavaRuntimeScreen(
                                 style = MaterialTheme.typography.bodyLarge,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (state.gameCapabilities.rendererSelection) {
-                                DropdownField(
-                                    value = rendererLabel(state.settingsWindow.android.renderer),
-                                    options = listOf(
-                                        "Krypton" to { model.settings.setAndroidRenderer("krypton") },
-                                        "Vulkan (Zink + Turnip)" to {
-                                            model.settings.setAndroidRenderer("zink")
-                                        },
-                                        "GL4ES" to { model.settings.setAndroidRenderer("gl4es") },
-                                    ),
-                                    enabled = java.androidPackTaskId == null,
-                                )
-                            } else {
-                                // 0.2.0 pins GL4ES; showing a one-item picker
-                                // would imply a choice that does not exist.
-                                Text(
-                                    text = rendererLabel(state.settingsWindow.android.renderer),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                            Text(
+                                text = "GL4ES",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = stringResource(Res.string.android_runtime_defaults),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
-                java.androidIndexError?.let { indexError ->
+                if (java.isLoading && java.androidInstalled.isEmpty()) {
                     item {
                         JavaCard {
-                            Text(
-                                text = stringResource(
-                                    Res.string.android_runtime_index_error,
-                                    coreErrorCopy(indexError, null),
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                            if (java.androidIndexUrl.isBlank()) {
-                                Spacer(Modifier.height(6.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                )
                                 Text(
-                                    text = stringResource(
-                                        Res.string.android_runtime_index_unset,
-                                    ),
+                                    text = stringResource(Res.string.java_loading),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedButton(onClick = model.java::refresh) {
-                                Icon(Icons.Outlined.Refresh, contentDescription = null)
-                                Spacer(Modifier.size(6.dp))
-                                Text(stringResource(Res.string.java_retry))
-                            }
                         }
                     }
-                }
-                if (java.androidInstalled.isEmpty() && java.androidPacks.isEmpty()) {
+                } else if (java.androidInstalled.isEmpty() && java.androidPacks.isEmpty()) {
                     item {
                         JavaCard {
                             Text(
@@ -307,6 +254,27 @@ fun JavaRuntimeScreen(
                             { androidDeleteTarget = pack }
                         },
                     )
+                }
+                // An unreachable catalog is not fatal: the bundled runtimes
+                // above still launch games. Keep the message quiet and only
+                // show it when no runtime exists at all, so a missing index
+                // never looks like a broken installation.
+                if (java.androidIndexError != null && java.androidInstalled.isEmpty()) {
+                    item {
+                        JavaCard {
+                            Text(
+                                text = stringResource(Res.string.android_runtime_index_error),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(onClick = model.java::refresh) {
+                                Icon(Icons.Outlined.Refresh, contentDescription = null)
+                                Spacer(Modifier.size(6.dp))
+                                Text(stringResource(Res.string.java_retry))
+                            }
+                        }
+                    }
                 }
                 val available = java.androidPacks.filter { !it.installed }
                 items(available.size) { index ->
@@ -556,26 +524,6 @@ private fun JavaCard(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun JavaRequirementRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-    }
-}
-
-@Composable
 private fun SectionTitle(title: String, trailing: String?) {
     Row(
         modifier = Modifier
@@ -597,13 +545,6 @@ private fun SectionTitle(title: String, trailing: String?) {
             )
         }
     }
-}
-
-/** Display name of a renderer id; product names stay untranslated. */
-private fun rendererLabel(id: String): String = when (id) {
-    "gl4es" -> "GL4ES"
-    "zink" -> "Vulkan (Zink + Turnip)"
-    else -> "Krypton"
 }
 
 /** One Android runtime pack row: install or delete, with download progress. */

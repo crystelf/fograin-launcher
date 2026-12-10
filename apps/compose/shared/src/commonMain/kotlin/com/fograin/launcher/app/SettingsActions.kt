@@ -216,28 +216,6 @@ class SettingsActions(private val model: AppModel) {
     // Appearance
     // ------------------------------------------------------------------
 
-    /**
-     * Android renderer id (`krypton`, `gl4es`, `zink`).
-     *
-     * 0.2.0 pins the renderer to GL4ES, so the settings UI does not call this
-     * until the picker is re-enabled; the core normalizes any stored id.
-     */
-    fun setAndroidRenderer(renderer: String) {
-        if (renderer == model.state.value.settingsWindow.android.renderer) return
-        model.setState {
-            it.copy(
-                settingsWindow = it.settingsWindow.copy(
-                    android = it.settingsWindow.android.copy(renderer = renderer),
-                ),
-            )
-        }
-        persist(
-            buildJsonObject {
-                put("android", buildJsonObject { put("renderer", renderer) })
-            },
-        )
-    }
-
     fun setTheme(theme: ThemeMode) {
         if (theme == model.state.value.theme) return
         model.setState { it.copy(theme = theme) }

@@ -92,8 +92,11 @@ pub use fg_core::DEFAULT_ANDROID_RENDERER;
 ///
 /// 0.2.0 exposes GL4ES only. Krypton and Zink stay implemented in
 /// [`renderer_environment`] but are hidden until they pass device validation,
-/// so every request is pinned here rather than merely defaulted. Re-enable a
-/// backend by matching on the id again after validating it.
+/// so every request is pinned here rather than merely defaulted.
+///
+/// TODO(android): re-enable Krypton and Vulkan (Zink) by matching on the id
+/// again after both pass device validation; update the Android settings page
+/// and `GameCapabilities` in the same change.
 #[must_use]
 pub fn normalize_renderer(_value: &str) -> &'static str {
     DEFAULT_ANDROID_RENDERER

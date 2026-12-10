@@ -53,9 +53,6 @@ class AndroidGameHost(
 ) : GameHost {
     override val capabilities: GameCapabilities = GameCapabilities(
         embeddedRuntime = true,
-        // 0.2.0 ships GL4ES only; the picker returns when the other backends
-        // are validated again.
-        rendererSelection = false,
         touchControls = true,
         inGameSettings = true,
     )
@@ -107,20 +104,11 @@ class AndroidGameHost(
         val launcherSettings = runCatching {
             core.rpc("settings.get").decode<CoreLauncherSettings>()
         }.onFailure { Log.w(TAG, "settings.get failed; using defaults", it) }.getOrNull()
-        val renderer = request.renderer
-            ?: launcherSettings?.android?.renderer
-            ?: "gl4es"
-        if (renderer == "zink" && !supportsZink()) {
-            // Mesa's EGL links against private platform libraries that are
-            // only reachable through Turnip's namespace hook on Adreno. On
-            // other GPUs a failure here kills the HWUI thread, so stop before
-            // the game process starts.
-            throw CoreException(
-                "unsupported",
-                "error.game.zink_unsupported",
-                "Vulkan/Zink needs an Adreno GPU with a system Vulkan loader",
-            )
-        }
+        // TODO(android): re-enable Krypton and Vulkan (Zink) after they pass
+        // device validation. Until then the APK ships GL4ES only; ignoring
+        // `request.renderer` keeps an old config from selecting a backend that
+        // cannot start. The core normalizes the same way.
+        val renderer = "gl4es"
         mutableSessions.value = GameSessionState.Preparing(request.instanceId, STAGE_PLAN)
         val response = try {
             val payload = core.rpc(
@@ -128,7 +116,7 @@ class AndroidGameHost(
                 buildJsonObject {
                     put("instanceId", request.instanceId)
                     request.accountId?.let { put("accountId", it) }
-                    request.renderer?.let { put("renderer", it) }
+                    put("renderer", renderer)
                     put("apiLevel", Build.VERSION.SDK_INT)
                     put("arch", deviceArch())
                     put("nativeLibraryDir", context.applicationInfo.nativeLibraryDir)
@@ -237,16 +225,6 @@ class AndroidGameHost(
     /** The major is encoded in the bundled directory name (`jre21`). */
     private fun bundledMajor(home: File): Int =
         home.name.removePrefix("jre").toIntOrNull() ?: 21
-
-    /** Zink only makes sense on Adreno + a system Vulkan loader. */
-    private fun supportsZink(): Boolean {
-        val soc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else ""
-        val hardware = (Build.HARDWARE + " " + soc).lowercase()
-        val adreno = hardware.contains("qcom") || hardware.contains("adreno")
-        val loader = File("/system/lib64/libvulkan.so").isFile ||
-            File("/system/lib/libvulkan.so").isFile
-        return adreno && loader
-    }
 
     /** Installed packs under `<external files>/runtimes/jreNN`. */
     private fun installedPackHomes(): List<Pair<File, Int>> {

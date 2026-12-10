@@ -48,8 +48,8 @@ interface GameHost {
 data class GameCapabilities(
     /** The JVM runs inside the app process instead of as a child process. */
     val embeddedRuntime: Boolean = false,
-    /** The user can pick a renderer; disabled while 0.2.0 ships GL4ES only. */
-    val rendererSelection: Boolean = false,
+    // TODO(android): add a renderer capability again when Krypton and
+    // Vulkan (Zink) pass device validation. 0.2.0 always uses GL4ES.
     /** Touch controls and the in-game overlay exist. */
     val touchControls: Boolean = false,
     /** The in-game settings drawer exists. */
