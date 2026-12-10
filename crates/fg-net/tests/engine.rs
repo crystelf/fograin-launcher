@@ -256,6 +256,26 @@ async fn all_candidates_failing_reports_every_url() {
 }
 
 #[tokio::test]
+async fn fetch_bytes_surfaces_a_single_candidate_status() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let url = format!("{}/missing.json", server.uri());
+    let error = engine(dir.path())
+        .fetch_bytes(vec![url], "missing-index")
+        .await
+        .expect_err("404 is not cached as a body");
+
+    assert_eq!(error.kind, fg_net::fg_core::ErrorKind::Network);
+    assert_eq!(error.message_key, "error.net.status");
+    assert!(error.detail.unwrap_or_default().contains("404"));
+}
+
+#[tokio::test]
 async fn conditional_cache_turns_304_into_a_cache_hit() {
     let server = MockServer::start().await;
     let body = br#"{"versions":[]}"#.to_vec();

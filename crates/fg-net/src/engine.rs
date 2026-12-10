@@ -637,6 +637,7 @@ impl Downloader {
         }
 
         let mut failures: Vec<String> = Vec::with_capacity(urls.len());
+        let mut last_error: Option<Error> = None;
         for raw in urls {
             let url = Url::parse(&raw).map_err(|error| {
                 Error::with_detail(ErrorKind::InvalidInput, "error.net.url", error.to_string())
@@ -657,8 +658,17 @@ impl Downloader {
                 Err(error) => {
                     self.health.record_failure(&url);
                     failures.push(format!("{url}: {error}"));
+                    last_error = Some(error);
                 }
             }
+        }
+
+        // With a single URL there is nothing to aggregate: preserve its key so
+        // a 404 reads as a missing file instead of a generic network failure.
+        if failures.len() == 1
+            && let Some(error) = last_error
+        {
+            return Err(error);
         }
 
         Err(Error::with_detail(

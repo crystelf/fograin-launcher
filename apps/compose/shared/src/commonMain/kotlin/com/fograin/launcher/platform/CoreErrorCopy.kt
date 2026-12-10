@@ -75,6 +75,13 @@ internal fun coreErrorCopy(messageKey: String, detail: String?): String =
         "error.task.already_running" -> "已有下载任务在进行，请等待完成或取消。"
         "error.network", "error.net.all_candidates" ->
         "网络请求失败，请检查网络或代理设置。"
+        "error.net.connect" -> "无法连接服务器，请检查网络或代理设置。"
+        "error.net.timeout" -> "连接服务器超时，请检查网络或代理设置。"
+        "error.net.status" -> if (detail?.contains("HTTP 404") == true) {
+            "服务器上找不到所需文件，可能尚未发布或链接已失效。"
+        } else {
+            "服务器返回了错误响应，请稍后重试或切换镜像。"
+        }
         "error.install.failed" -> "安装没有完成，请重试。"
         "error.loader.unknown_kind" -> "不支持的加载器类型。"
         "error.loader.unsupported_minecraft" -> "这个加载器没有适配该 Minecraft 版本。"

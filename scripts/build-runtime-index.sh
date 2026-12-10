@@ -6,11 +6,15 @@
 # Usage:
 #   ./scripts/build-runtime-index.sh --out dist
 #   ./scripts/build-runtime-index.sh --out dist --base-url https://example/packs
+#
+# The base URL must be the directory that will serve the ZIPs. The release
+# workflow passes the current tag so a published index never points at a
+# different (or missing) release.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/dist"
-BASE_URL="https://github.com/crystelf/fograin-launcher/releases/download/runtime-packs"
+BASE_URL="https://github.com/crystelf/fograin-launcher/releases/latest/download"
 ARCH="arm64"
 
 while [[ $# -gt 0 ]]; do

@@ -19,6 +19,14 @@ pub const DEFAULT_USER_AGENT: &str =
 /// Upper bound for conditional-cache bodies (manifests and API responses).
 const MAX_CACHED_BODY: u64 = 32 * 1024 * 1024;
 
+/// Upper bound for one metadata request including redirects and the body.
+///
+/// `connect_timeout` only covers the socket handshake; a CDN that accepts the
+/// connection and then stalls would otherwise keep a settings page loading
+/// forever. Metadata bodies are small, so a fixed ceiling is safe, while the
+/// download engine keeps its own per-attempt timeouts for large files.
+const METADATA_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Proxy selection (§6.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProxyMode {
@@ -257,7 +265,11 @@ impl Client {
             }
         }
 
-        let response = request.send().await.map_err(map_reqwest)?;
+        let response = request
+            .timeout(METADATA_TIMEOUT)
+            .send()
+            .await
+            .map_err(map_reqwest)?;
 
         if response.status() == StatusCode::NOT_MODIFIED
             && let Some((meta, body_path)) = cached
@@ -281,6 +293,7 @@ impl Client {
         let response = if response.status() == StatusCode::NOT_MODIFIED {
             self.http
                 .get(url.clone())
+                .timeout(METADATA_TIMEOUT)
                 .send()
                 .await
                 .map_err(map_reqwest)?

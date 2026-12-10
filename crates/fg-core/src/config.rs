@@ -232,8 +232,11 @@ impl Default for AndroidConfig {
 
 /// Index the release workflow publishes next to the APK. Keeping the default
 /// here means a fresh install can download a fallback runtime without the user
-/// editing `launcher.toml` first.
-pub const DEFAULT_ANDROID_PACK_INDEX: &str = "https://github.com/crystelf/fograin-launcher/releases/download/runtime-packs/android-runtime-index.json";
+/// editing `launcher.toml` first. Use the latest stable release rather than the
+/// optional `runtime-packs` tag: the dedicated release is not required for a
+/// normal release, and a missing tag made every fresh install report a network
+/// failure on the Java runtime page.
+pub const DEFAULT_ANDROID_PACK_INDEX: &str = "https://github.com/crystelf/fograin-launcher/releases/latest/download/android-runtime-index.json";
 
 impl AndroidConfig {
     /// Renderer ids the runtime understands.
