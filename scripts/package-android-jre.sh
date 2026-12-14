@@ -74,15 +74,26 @@ mkdir -p "$tmp/jre"
 tar xJf "$tmp/universal.tar.xz" -C "$tmp/jre"
 tar xJf "$tmp/bin.tar.xz" -C "$tmp/jre"
 
-# The runtime directory is what `fg-java` probes: `release` and
-# `lib/server/libjvm.so` must both be present, or the UI would show a runtime
+# The runtime directory is what `fg-java` probes: `release`, `bin/java` and
+# `lib/server/libjvm.so` must all be present, or the UI would show a runtime
 # it cannot launch.
 if [[ ! -f "$tmp/jre/lib/server/libjvm.so" ]]; then
   echo "JRE $MAJOR archive has no lib/server/libjvm.so" >&2
   exit 1
 fi
+if [[ ! -f "$tmp/jre/bin/java" ]]; then
+  echo "JRE $MAJOR archive has no bin/java" >&2
+  exit 1
+fi
 version="$(sed -n 's/^JAVA_VERSION="\(.*\)"/\1/p' "$tmp/jre/release" | head -1)"
 echo "    JAVA_VERSION=${version:-unknown}"
+# The file name is the contract every consumer relies on: `BundledRuntime`
+# extracts `jre<major>.zip` and the launch planner picks it by major. Fail here
+# instead of publishing a mislabelled runtime that only fails at launch time.
+if [[ "$version" != "$MAJOR".* ]]; then
+  echo "expected a Java $MAJOR runtime, got JAVA_VERSION=${version:-unknown}" >&2
+  exit 1
+fi
 
 echo "==> writing jre$MAJOR.zip"
 ( cd "$tmp/jre" && zip -r -q -9 "$tmp/jre$MAJOR.zip" . -x '._*' '__MACOSX/*' '*.DS_Store' '*.tar.xz' )

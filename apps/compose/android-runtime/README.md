@@ -94,20 +94,21 @@ editor later) lives in `:android`, not here.
 ./scripts/build-android-runtime.sh --abi arm64-v8a        # CMake / JNI libraries
 ```
 
-`fetch-android-runtime-deps.sh` packages the Android OpenJDK 17 as
-`assets/runtime/jre17.zip` (~35 MB). `BundledRuntime` extracts it into the
-app's private `filesDir/runtimes/jre17` on first launch and passes that path
+`fetch-android-runtime-deps.sh` packages the Android OpenJDK 21 as
+`assets/runtime/jre21.zip` (~41 MB). `BundledRuntime` extracts it into the
+app's private `filesDir/runtimes/jre21` on first launch and passes that path
 to `launch.plan` as `javaHome`, so a normal install does not need a runtime
-pack download. The zip is generated, not committed.
+pack download. The zip is generated, not committed; Gradle refuses to build an
+installable APK without it, except for `-Pfograin.slim=true` emulator builds.
 
 `build-android-runtime.sh` drives Gradle/CMake with the pinned NDK
 `27.2.12479018` and checks that every loadable segment is 16 KB aligned
 (Android 15 devices may boot with 16 KB pages).
 
-The Android OpenJDK is bundled in the APK. A development build without the
-JRE asset can still use the runtime-pack index (`[java] android_index_url`) or
-a pack staged under `<data root>/runtimes/<id>/`; the smoke tests skip when a
-component is missing.
+The Android OpenJDK is bundled in the APK. A slim development build without
+the JRE asset can still use the runtime-pack index (`[java] android_index_url`)
+or a pack staged under `<data root>/runtimes/<id>/`; the smoke tests skip when
+a component is missing.
 
 ### Verification
 

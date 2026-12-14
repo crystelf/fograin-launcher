@@ -17,6 +17,10 @@ import java.util.zip.ZipInputStream
  * The Java runtime list must be visible before the first launch, so [catalog]
  * reports an archive even when it has not been extracted yet; [ensureAll] does
  * the extraction when a game session or the Java page needs a real `javaHome`.
+ *
+ * An APK update can replace `jre21.zip` with a newer OpenJDK. The pack marker
+ * records the package's `lastUpdateTime`, so [ensure] re-extracts instead of
+ * reusing a runtime that predates the installed APK.
  */
 object BundledRuntime {
     private const val DIRECTORY_PREFIX = "jre"
@@ -48,16 +52,16 @@ object BundledRuntime {
             val match = Regex("^jre(\\d+)\\.zip$").find(name) ?: return@mapNotNull null
             val major = match.groupValues[1].toIntOrNull() ?: return@mapNotNull null
             val target = File(root, "$DIRECTORY_PREFIX$major")
-            val complete = File(target, "lib/server/libjvm.so").isFile
-            val version = if (complete) {
-                releaseValue(File(target, "release"), "JAVA_VERSION") ?: ""
-            } else {
-                ""
-            }
+            // A directory labelled `jre21` is not enough: an interrupted
+            // extraction or an old APK can leave another major there, and the
+            // launch planner trusts this list when it picks Java 21.
+            val releaseVersion = releaseValue(File(target, "release"), "JAVA_VERSION")
+            val complete = File(target, "lib/server/libjvm.so").isFile &&
+                javaMajor(releaseVersion) == major
             Pack(
                 id = "$DIRECTORY_PREFIX$major",
                 major = major,
-                version = version,
+                version = if (complete) releaseVersion ?: "" else "",
                 arch = currentArch(),
                 home = if (complete) target else null,
                 extracted = complete,
@@ -69,9 +73,9 @@ object BundledRuntime {
     /**
      * Extracts every bundled archive that is not complete yet.
      *
-     * A missing archive is skipped: debug builds made without
-     * `scripts/fetch-android-runtime-deps.sh` still start and report the
-     * missing runtime through the Java page instead of crashing.
+     * A missing archive is skipped: the slim emulator build intentionally has
+     * no assets, and its Java page reports the missing runtime instead of
+     * crashing.
      */
     fun ensureAll(context: Context): List<File> {
         val root = File(context.filesDir, "runtimes")
@@ -91,7 +95,7 @@ object BundledRuntime {
     fun ensure(context: Context, major: Int): File? {
         val root = File(context.filesDir, "runtimes")
         val target = File(root, "$DIRECTORY_PREFIX$major")
-        if (File(target, "lib/server/libjvm.so").isFile) {
+        if (isInstalled(context, target, major)) {
             return target
         }
         val asset = "$DIRECTORY_PREFIX$major.zip"
@@ -101,6 +105,11 @@ object BundledRuntime {
         if (!hasAsset) {
             return null
         }
+        // The extracted copy is stale: an APK update can ship a newer runtime
+        // under the same `jre21` name, and keeping the old directory would hide
+        // that update. Delete it before extracting so a failure cannot leave a
+        // half-valid runtime behind.
+        target.deleteRecursively()
         val staging = File(root, ".$DIRECTORY_PREFIX$major-staging")
         staging.deleteRecursively()
         if (!staging.mkdirs()) {
@@ -134,11 +143,15 @@ object BundledRuntime {
                     }
                 }
             }
-            target.deleteRecursively()
-            if (!staging.renameTo(target)) {
+            if (!File(staging, "lib/server/libjvm.so").isFile) {
+                staging.deleteRecursively()
                 return null
             }
-            writeMarker(target, major)
+            if (!staging.renameTo(target)) {
+                staging.deleteRecursively()
+                return null
+            }
+            writeMarker(target, major, context)
             return target
         } catch (_: Throwable) {
             staging.deleteRecursively()
@@ -146,14 +159,71 @@ object BundledRuntime {
         }
     }
 
-    private fun writeMarker(target: File, major: Int) {
+    /**
+     * True when [target] holds the complete runtime for [major] and was
+     * extracted after the current APK was installed.
+     *
+     * The marker records the APK's `lastUpdateTime`; comparing the stored value
+     * instead of file timestamps keeps the check stable when the clock moves.
+     * Markers written by older launcher versions have no `apkUpdatedAtMs`, so
+     * they are refreshed once after an update.
+     */
+    private fun isInstalled(context: Context, target: File, major: Int): Boolean {
+        if (!File(target, "lib/server/libjvm.so").isFile) {
+            return false
+        }
+        val releaseMajor = javaMajor(releaseValue(File(target, "release"), "JAVA_VERSION"))
+        if (releaseMajor != major) {
+            return false
+        }
+        val marker = File(target, MARKER)
+        if (!marker.isFile) {
+            return false
+        }
+        val installedFor = markerApkUpdatedAt(marker) ?: return false
+        val current = apkUpdatedAt(context)
+        return current <= 0L || installedFor == current
+    }
+
+    private fun writeMarker(target: File, major: Int, context: Context) {
         val version = releaseValue(File(target, "release"), "JAVA_VERSION") ?: major.toString()
         val marker = """
             {"schemaVersion":1,"id":"jre$major","major":$major,"arch":"${currentArch()}",
              "version":"$version","url":"","sha256":"","home":"",
-             "installedAtMs":${System.currentTimeMillis()}}
+             "installedAtMs":${System.currentTimeMillis()},
+             "apkUpdatedAtMs":${apkUpdatedAt(context)}}
         """.trimIndent()
         File(target, MARKER).writeText(marker)
+    }
+
+    /** The APK's install/update time, or 0 when the package manager is unavailable. */
+    @Suppress("DEPRECATION")
+    private fun apkUpdatedAt(context: Context): Long = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+    }.getOrDefault(0L)
+
+    private fun markerApkUpdatedAt(marker: File): Long? = runCatching {
+        Regex("\"apkUpdatedAtMs\"\\s*:\\s*(\\d+)")
+            .find(marker.readText())
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toLongOrNull()
+    }.getOrNull()
+
+    /**
+     * Extracts the major component from a `release` file value.
+     *
+     * Handles the legacy `1.8.0` spelling as well as `21.0.13.1`; the bundled
+     * archives only use the latter, but a mislabelled download must not be
+     * accepted as Java 21.
+     */
+    private fun javaMajor(version: String?): Int? {
+        val value = version ?: return null
+        val first = value.substringBefore('.').toIntOrNull() ?: return null
+        if (first != 1) {
+            return first
+        }
+        return value.substringAfter('.', "").substringBefore('.').toIntOrNull()
     }
 
     private fun currentArch(): String = when (Build.SUPPORTED_ABIS.firstOrNull()) {

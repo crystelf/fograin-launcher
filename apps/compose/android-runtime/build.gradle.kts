@@ -23,6 +23,39 @@ val requestedAbis = providers.gradleProperty("fograin.abi").orNull
 val slimRuntime = providers.gradleProperty("fograin.slim").orNull
     ?.toBooleanStrictOrNull() == true
 
+// Minecraft 1.20.5 and newer refuse to start on Java 17, so a shippable APK
+// must contain this archive. The asset is generated (and git-ignored) by
+// scripts/fetch-android-runtime-deps.sh; keep the major in sync with
+// package-android-jre.sh's default.
+val bundledJavaMajor = 21
+val bundledJavaArchive = layout.projectDirectory.file(
+    "src/main/assets/runtime/jre$bundledJavaMajor.zip",
+)
+val verifyBundledJava = tasks.register("verifyBundledJava") {
+    group = "verification"
+    description = "Fails when the APK would ship without its bundled Java runtime."
+    // The archive is an input when present, but the task must also run when it
+    // is absent, so the check happens at execution time instead of during
+    // Gradle configuration.
+    doLast {
+        val archive = bundledJavaArchive.asFile
+        if (!archive.isFile || archive.length() == 0L) {
+            throw GradleException(
+                "The Android package must ship Java $bundledJavaMajor, but " +
+                    "${archive.relativeTo(layout.projectDirectory.asFile)} is missing. " +
+                    "Run ./scripts/fetch-android-runtime-deps.sh --abi arm64-v8a " +
+                    "(or ./scripts/package-android-jre.sh --major $bundledJavaMajor).",
+            )
+        }
+    }
+}
+if (!slimRuntime) {
+    // `--emulator` builds intentionally omit the runtime; every installable
+    // APK goes through `preBuild`, so a missing archive fails there instead of
+    // at launch with "Java 21 is required".
+    tasks.named("preBuild").configure { dependsOn(verifyBundledJava) }
+}
+
 android {
     namespace = "com.fograin.launcher.runtime"
     compileSdk = 37
