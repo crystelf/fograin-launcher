@@ -1,0 +1,26 @@
+[package]
+name = "fg-portable"
+description = "Single-file Windows portable launcher for the jpackage app image"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "fograin-portable"
+path = "src/main.rs"
+
+[dependencies]
+dirs.workspace = true
+flate2.workspace = true
+zip.workspace = true
+
+# The icon and version resource are Windows-only. Keeping it target-scoped
+# means the Linux/macOS CI jobs never build the resource compiler.
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

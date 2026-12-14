@@ -131,6 +131,13 @@ jobs:
           path: apps/compose/desktop/src/main/resources/native
           if-no-files-found: error
           retention-days: 14
+      # The Linux Rust job exercises only the placeholder build. Building the
+      # crate here covers the Windows icon/version resource path used by the
+      # portable release artifact.
+      - name: Check the Windows portable launcher
+        run: |
+          cargo clippy -p fg-portable --all-targets --locked -- -D warnings
+          cargo test -p fg-portable --locked
       - name: Test the shared layer and the desktop shell
         run: ./apps/compose/gradlew -p apps/compose :shared:desktopTest :desktop:test
 

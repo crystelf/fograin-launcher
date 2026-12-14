@@ -118,6 +118,14 @@ jobs:
             choco install wixtoolset --yes --no-progress
           }
 
+      - name: Ensure 7-Zip for the portable launcher
+        if: matrix.os == 'windows-2025'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles}\7-Zip\7z.exe")) {
+            choco install 7zip --yes --no-progress
+          }
+
       - name: Install Linux packaging dependencies
         if: matrix.os == 'ubuntu-24.04'
         run: |
@@ -130,13 +138,19 @@ jobs:
       - name: Package with jpackage
         run: ./apps/compose/gradlew -p apps/compose :desktop:packageDistributionForCurrentOS
 
+      # The MSI covers installed setups; this single-file exe is the no-install
+      # alternative. It embeds the same jpackage app image just produced.
+      - name: Build the Windows portable launcher
+        if: matrix.os == 'windows-2025'
+        run: ./scripts/package-windows-portable.sh --output "dist/Fograin-${VERSION}-windows-x64-portable.exe"
+
       - name: Verify the macOS signature
         if: matrix.os == 'macos-15' && env.MACOS_CERT_P12 != ''
         run: |
           codesign --verify --deep --strict --verbose=2 \
             apps/compose/desktop/build/compose/binaries/main/app/Fograin.app
 
-      - name: Sign the Windows MSI
+      - name: Sign the Windows artifacts
         if: matrix.os == 'windows-2025' && env.SIGN_CERT_PATH != ''
         shell: pwsh
         run: |
@@ -147,11 +161,15 @@ jobs:
           if (-not $signtool) { throw 'signtool.exe was not found in the Windows SDK.' }
           $msi = Get-ChildItem "apps/compose/desktop/build/compose/binaries/main/msi/*.msi" | Select-Object -First 1
           if (-not $msi) { throw 'No MSI was produced.' }
-          & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
-            /f $env:SIGN_CERT_PATH /p $env:WINDOWS_CERT_PASSWORD $msi.FullName
-          if ($LASTEXITCODE -ne 0) { throw 'signtool sign failed.' }
-          & $signtool.FullName verify /pa $msi.FullName
-          if ($LASTEXITCODE -ne 0) { throw 'signtool verify failed.' }
+          $portable = Get-ChildItem "dist/*-portable.exe" | Select-Object -First 1
+          if (-not $portable) { throw 'No portable exe was produced.' }
+          foreach ($artifact in @($msi, $portable)) {
+            & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
+              /f $env:SIGN_CERT_PATH /p $env:WINDOWS_CERT_PASSWORD $artifact.FullName
+            if ($LASTEXITCODE -ne 0) { throw "signtool sign failed for $($artifact.Name)." }
+            & $signtool.FullName verify /pa $artifact.FullName
+            if ($LASTEXITCODE -ne 0) { throw "signtool verify failed for $($artifact.Name)." }
+          }
 
       - name: Collect the installer
         run: |

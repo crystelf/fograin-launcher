@@ -19,14 +19,18 @@
 
 ## 下载与安装
 
-从 [Releases](https://github.com/crystelf/fograin-launcher/releases) 获取当前平台的安装包：
+从 [Releases](https://github.com/crystelf/fograin-launcher/releases) 获取当前平台的安装包或便携版：
 
-| 平台      | 产物     | 说明                                    |
-|---------|--------|---------------------------------------|
-| Windows | `.msi` | Windows 10 及以上                        |
-| macOS   | `.dmg` | Apple 芯片（arm64）                       |
-| Linux   | `.deb` | 需要 GTK 3 与 OpenGL                     |
-| Android | `.apk` | Android 8.0（API 26）及以上，arm64 |
+| 平台        | 产物              | 说明                                            |
+|-----------|-----------------|-----------------------------------------------|
+| Windows   | `.msi`          | Windows 10 及以上，安装后使用                         |
+| Windows   | `.exe` 便携版      | 无需安装；首次启动在 exe 旁解压完整程序，目录不可写时用 `%LOCALAPPDATA%` |
+| macOS     | `.dmg`          | Apple 芯片（arm64）                               |
+| Linux     | `.deb`          | 需要 GTK 3 与 OpenGL                             |
+| Android   | `.apk`          | Android 8.0（API 26）及以上，arm64，内置 Java 21 |
+
+Windows 便携版只把程序文件解压到 exe 旁；账户、实例和设置仍保存在
+`%APPDATA%\Fograin`，可用 `FOGRAIN_HOME` 改变数据目录。
 
 macOS 首次打开需要在
 「系统设置 → 隐私与安全性」里允许，或执行

@@ -41,7 +41,8 @@ git push origin main
 `v*` 标签后，`.github/workflows/release.yml` 会：
 
 1. 通过可复用的 `ci.yml` 跑完整的 CI（版本一致性、Rust、三平台 Compose 测试、Android 构建）；
-2. 在 macOS / Windows / Linux 三个 runner 上分别打包 `.dmg` / `.msi` / `.deb`；
+2. 在 macOS / Windows / Linux 三个 runner 上分别打包 `.dmg` / `.msi` / `.deb`，
+   Windows 额外产出一个免安装的 `.exe` 便携版；
 3. 在 Linux 上构建 Android APK；
 4. 生成 `SHA256SUMS.txt`，创建 GitHub Release 并附加全部产物。
 
@@ -210,17 +211,35 @@ GitHub Secrets：
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("codesign.pfx")) | Set-Clipboard
 ```
 
-工作流在 MSI 生成后用 Windows SDK 的 `signtool` 签名并校验。EV 证书通常存放在
-硬件令牌里，无法导出 `.pfx`；这种情况需要 Azure Trusted Signing、DigiCert
-KeyLocker 等云签名服务，或在有令牌的 Windows 机器上手动签名。当前签名范围是
-MSI 安装包；如果还需要对安装后的 `Fograin.exe` 单独签名，可在 jpackage 生成
-app image 后、打包 MSI 前增加一个 `signtool` 步骤。
+工作流在 MSI 和便携版 exe 生成后用 Windows SDK 的 `signtool` 签名并校验。EV
+证书通常存放在硬件令牌里，无法导出 `.pfx`；这种情况需要 Azure Trusted
+Signing、DigiCert KeyLocker 等云签名服务，或在有令牌的 Windows 机器上手动
+签名。当前签名范围是 MSI 安装包和便携版外层 exe；便携版首次启动时解压出的
+`Fograin.exe` 没有单独签名。
 
 验证（Windows）：
 
 ```powershell
 signtool verify /pa /v Fograin-0.1.0-windows-x64.msi
+signtool verify /pa /v Fograin-0.1.0-windows-x64-portable.exe
 Get-AuthenticodeSignature .\Fograin-0.1.0-windows-x64.msi
+Get-AuthenticodeSignature .\Fograin-0.1.0-windows-x64-portable.exe
+```
+
+### Windows 便携版
+
+`Fograin-<版本>-windows-x64-portable.exe` 由
+`scripts/package-windows-portable.sh` 生成：脚本先把 jpackage 的 app image
+压成 zip，再嵌入 `crates/fg-portable` 的 Rust 引导程序。首次运行时引导程序把
+app image 解压到 exe 同级的 `Fograin-portable-<版本>`（目录不可写时改用
+`%LOCALAPPDATA%\Fograin\portable`），之后直接启动缓存中的 `Fograin.exe`，
+不写注册表，也不需要安装程序。
+
+本地构建：
+
+```bash
+./apps/compose/gradlew -p apps/compose :desktop:createDistributable
+./scripts/package-windows-portable.sh
 ```
 
 ### Linux

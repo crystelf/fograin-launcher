@@ -84,6 +84,7 @@ or removing one requires updating both sides in the same commit.
 | `fg-world` | Worlds, data packs, zip backups |
 | `fg-diag` | Log collection and the crash-analysis rule engine (`rules/`) |
 | `fg-cli` | Headless debug CLI; the fastest way to reproduce core behavior |
+| `fg-portable` | Windows single-file portable wrapper; embeds the jpackage app image and extracts it on first run |
 | `fg-ffi`, `fg-ffi-jni` | ABI boundary and JNI shim |
 
 ---
@@ -96,7 +97,7 @@ or removing one requires updating both sides in the same commit.
 ├── Cargo.lock                  # Committed; update with cargo, never by hand
 ├── rust-toolchain.toml         # Pinned toolchain (1.100.0) so local == CI
 ├── rustfmt.toml                # max_width = 100, edition 2024
-├── crates/                     # fg-* libraries and the debug CLI
+├── crates/                     # fg-* crates (core, debug CLI, portable launcher)
 ├── bindings/
 │   ├── fg-ffi/                 # C ABI, Service::rpc, event queue
 │   └── fg-ffi-jni/             # JNI shim for Android and desktop
@@ -141,8 +142,9 @@ git-ignored: do not copy code from it, and do not "fix" it.
 - **Android SDK 37 / build-tools 37.0.0 / NDK 27.2.12479018**, plus the
   `aarch64-linux-android` and `x86_64-linux-android` Rust targets, for Android.
 - **Python 3** only for the design-token generator.
-- **WiX** (Windows MSI) and **GTK 3** (Linux) are packaging dependencies; local
-  packaging builds the host OS format only (`jpackage` cannot cross-compile).
+- **WiX** (Windows MSI), **7-Zip** (Windows portable exe) and **GTK 3** (Linux)
+  are packaging dependencies; local packaging builds the host OS format only
+  (`jpackage` cannot cross-compile).
 - **GStreamer** (Linux runtime; `libgstreamer1.0-0` plus the base/good plugins)
   backs the community video player. The macOS build extracts a native AVPlayer
   dylib, so the hardened-runtime entitlements must allow library validation
@@ -195,6 +197,10 @@ comment explaining why the code must stay as it is.
 
 # Installer for the current OS
 ./apps/compose/gradlew -p apps/compose :desktop:packageDistributionForCurrentOS
+
+# Windows single-file portable exe (run on Windows, after createDistributable)
+./apps/compose/gradlew -p apps/compose :desktop:createDistributable
+./scripts/package-windows-portable.sh
 ```
 
 Rebuild the JNI library after **any** Rust change. `:desktop:run` loads the
