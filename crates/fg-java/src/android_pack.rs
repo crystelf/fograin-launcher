@@ -271,15 +271,39 @@ impl AndroidPackManager {
         cx: &fg_task::TaskCx,
     ) -> Result<AndroidPackMarker> {
         validate_pack(pack)?;
-        if let Some(marker) = AndroidPackMarker::load(&self.root, &pack.id)
-            && marker.version == pack.version
-            && marker.sha256.eq_ignore_ascii_case(&pack.sha256)
-        {
+        if let Some(marker) = self.installed_marker(pack) {
             return Ok(marker);
         }
         cx.check()?;
         let archive = self.download_archive(pack, cx).await?;
         self.install_from_archive(pack, &archive)
+    }
+
+    /// Downloads and installs `pack` without a task graph.
+    ///
+    /// The launch planner uses this for an on-demand runtime: preparation is
+    /// already a blocking step there and no [`fg_task::TaskCx`] exists. The
+    /// archive and content-addressed cache are shared with the task-driven
+    /// installer, so a later manual install reuses the same download.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`AndroidPackManager::install`]: an invalid pack, network
+    /// failures, a corrupt archive or an ABI mismatch.
+    pub async fn ensure_installed(&self, pack: &AndroidPack) -> Result<AndroidPackMarker> {
+        validate_pack(pack)?;
+        if let Some(marker) = self.installed_marker(pack) {
+            return Ok(marker);
+        }
+        let archive = self.download_archive_default(pack).await?;
+        self.install_from_archive(pack, &archive)
+    }
+
+    /// A marker that already describes exactly this pack build.
+    fn installed_marker(&self, pack: &AndroidPack) -> Option<AndroidPackMarker> {
+        AndroidPackMarker::load(&self.root, &pack.id).filter(|marker| {
+            marker.version == pack.version && marker.sha256.eq_ignore_ascii_case(&pack.sha256)
+        })
     }
 
     /// Installs a pack from an already downloaded archive.
@@ -379,6 +403,19 @@ impl AndroidPackManager {
     }
 
     async fn download_archive(&self, pack: &AndroidPack, cx: &fg_task::TaskCx) -> Result<PathBuf> {
+        let ctx = DownloadCtx {
+            cancel: cx.cancel_handle(),
+            progress: Arc::new(PackSink { cx: cx.clone() }),
+        };
+        self.download_archive_with(pack, ctx).await
+    }
+
+    async fn download_archive_default(&self, pack: &AndroidPack) -> Result<PathBuf> {
+        self.download_archive_with(pack, DownloadCtx::default())
+            .await
+    }
+
+    async fn download_archive_with(&self, pack: &AndroidPack, ctx: DownloadCtx) -> Result<PathBuf> {
         let directory = self.root.join("cache").join("android-packs");
         fs::create_dir_all(&directory)?;
         let archive = directory.join(format!("{}.zip", pack.id));
@@ -396,10 +433,6 @@ impl AndroidPackManager {
             request = request.with_size_hint(pack.size);
         }
         request = request.with_sha256(pack.sha256.to_ascii_lowercase());
-        let ctx = DownloadCtx {
-            cancel: cx.cancel_handle(),
-            progress: Arc::new(PackSink { cx: cx.clone() }),
-        };
         self.downloader.download_with(request, ctx).await?;
         Ok(archive)
     }
@@ -670,6 +703,25 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().starts_with('.'))
             .collect();
         assert!(leftover.is_empty(), "{leftover:?}");
+    }
+
+    #[tokio::test]
+    async fn ensure_installed_reuses_a_complete_pack_without_network() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let archive = directory.path().join("pack.zip");
+        runtime_zip(&archive, "aarch64");
+        let mut pack = pack(&mut 0, JavaArch::Arm64);
+        pack.sha256 = sha256_file(&archive).expect("hash");
+        // Keep an unreachable URL: reaching the network here would fail or hang.
+        pack.url = "https://example.invalid/never.zip".to_string();
+
+        let manager = manager(directory.path());
+        let installed = manager
+            .install_from_archive(&pack, &archive)
+            .expect("install");
+        let reused = manager.ensure_installed(&pack).await.expect("reuse");
+        assert_eq!(reused.id, installed.id);
+        assert_eq!(reused.sha256, installed.sha256);
     }
 
     #[test]

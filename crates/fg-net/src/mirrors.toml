@@ -15,6 +15,14 @@
 version = 1
 bmclapi = "https://bmclapi2.bangbang93.com"
 
+# GitHub release assets (the Android runtime index and its JRE packs) are often
+# unreachable from mainland China. ghproxy accepts the full official URL as its
+# path; official remains the fallback for other regions or when the proxy is
+# down. Keep this rule in sync with the proxy used by scripts/*.sh.
+[[rule]]
+source = "https://github.com"
+mirror = "https://gh-proxy.com/https://github.com"
+
 [[rule]]
 source = "https://launchermeta.mojang.com"
 mirror = "{bmcl}"

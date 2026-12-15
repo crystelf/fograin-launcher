@@ -28,12 +28,11 @@ val slimRuntime = providers.gradleProperty("fograin.slim").orNull
 // scripts/fetch-android-runtime-deps.sh; keep the major in sync with
 // package-android-jre.sh's default.
 val bundledJavaMajor = 21
-val bundledJavaArchive = layout.projectDirectory.file(
-    "src/main/assets/runtime/jre$bundledJavaMajor.zip",
-)
+val runtimeAssets = layout.projectDirectory.dir("src/main/assets/runtime")
+val bundledJavaArchive = runtimeAssets.file("jre$bundledJavaMajor.zip")
 val verifyBundledJava = tasks.register("verifyBundledJava") {
     group = "verification"
-    description = "Fails when the APK would ship without its bundled Java runtime."
+    description = "Fails when the APK would ship without Java 21 or with an extra JRE."
     // The archive is an input when present, but the task must also run when it
     // is absent, so the check happens at execution time instead of during
     // Gradle configuration.
@@ -45,6 +44,20 @@ val verifyBundledJava = tasks.register("verifyBundledJava") {
                     "${archive.relativeTo(layout.projectDirectory.asFile)} is missing. " +
                     "Run ./scripts/fetch-android-runtime-deps.sh --abi arm64-v8a " +
                     "(or ./scripts/package-android-jre.sh --major $bundledJavaMajor).",
+            )
+        }
+        // Java 17 used to ship here. It is now downloaded on demand, so a
+        // leftover archive would silently add ~35 MB to every APK.
+        val unexpected = runtimeAssets.asFile
+            .listFiles { file -> file.isFile && Regex("^jre\\d+\\.zip$").matches(file.name) }
+            .orEmpty()
+            .filter { it.name != archive.name }
+        if (unexpected.isNotEmpty()) {
+            throw GradleException(
+                "Only Java $bundledJavaMajor may ship in the APK, but " +
+                    "${unexpected.joinToString { it.name }} is present. Remove it " +
+                    "(./scripts/fetch-android-runtime-deps.sh does this automatically); " +
+                    "other majors are downloaded on demand.",
             )
         }
     }

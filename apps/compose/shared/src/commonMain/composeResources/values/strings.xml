@@ -951,7 +951,7 @@
     <string name="community_video_volume">音量</string>
     <string name="community_video_gesture_hint">轻点退出 · 双击暂停 · 下滑关闭</string>
     <string name="community_video_preparing">正在准备视频…</string>
-    <string name="game_stage_plan">正在准备启动计划…</string>
+    <string name="game_stage_plan">正在准备 Java 与启动计划…</string>
     <string name="game_stage_jvm">正在启动 Java 虚拟机…</string>
     <string name="game_stage_graphics">正在初始化图形…</string>
     <string name="game_stage_running">游戏运行中</string>

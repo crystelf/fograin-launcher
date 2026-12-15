@@ -95,11 +95,20 @@ editor later) lives in `:android`, not here.
 ```
 
 `fetch-android-runtime-deps.sh` packages the Android OpenJDK 21 as
-`assets/runtime/jre21.zip` (~41 MB). `BundledRuntime` extracts it into the
-app's private `filesDir/runtimes/jre21` on first launch and passes that path
-to `launch.plan` as `javaHome`, so a normal install does not need a runtime
-pack download. The zip is generated, not committed; Gradle refuses to build an
-installable APK without it, except for `-Pfograin.slim=true` emulator builds.
+`assets/runtime/jre21.zip` (~41 MB) and removes any other `jre*.zip` left from
+older builds. `BundledRuntime` extracts Java 21 into the app's private
+`filesDir/runtimes/jre21` on first launch and passes that path to
+`launch.plan` as `javaHome`, so a normal install does not need a runtime pack
+download. The zip is generated, not committed; Gradle refuses to build an
+installable APK without it (or with an extra JRE), except for
+`-Pfograin.slim=true` emulator builds.
+
+Java 17 is deliberately not bundled. When a version requires it,
+`launch.plan` ensures the exact runtime is installed first; the core downloads
+the pack from the release index through the ghproxy mirror in mainland China
+(official first elsewhere, via the `mirrors.toml` GitHub rule), then falls back
+to the bundled Java 21 if the download fails or automatic downloads are
+disabled.
 
 `build-android-runtime.sh` drives Gradle/CMake with the pinned NDK
 `27.2.12479018` and checks that every loadable segment is 16 KB aligned
@@ -132,8 +141,8 @@ the real launcher UI ("Play" → `GameActivity`).
   environment mapping stays in `fg-game::launch` for their return.
 - GL4ES 1.1.6 needs the shader patch for Minecraft 1.20's GLSL 150 shaders;
   the Minecraft jar itself is never modified.
-- JRE 21 is bundled (`assets/runtime/jre21.zip`); JRE 17 is available as a
-  downloadable runtime pack for older modpacks.
+- JRE 21 is bundled (`assets/runtime/jre21.zip`); JRE 17 is not, and is
+  downloaded on demand (ghproxy-mirrored) for versions that require it.
 - Forge/NeoForge installers run through `libfograin_java.so`, a standalone
   `java`-compatible launcher in the APK native directory.
 - OpenAL is the FCL `libopenal.so`; sound initialization works on the emulator.

@@ -951,7 +951,7 @@
     <string name="community_video_volume">音量</string>
     <string name="community_video_gesture_hint">タップで終了・ダブルタップで一時停止・下スワイプで閉じる</string>
     <string name="community_video_preparing">動画を準備しています…</string>
-    <string name="game_stage_plan">起動プランを準備しています…</string>
+    <string name="game_stage_plan">Java と起動プランを準備しています…</string>
     <string name="game_stage_jvm">Java ランタイムを起動しています…</string>
     <string name="game_stage_graphics">グラフィックを初期化しています…</string>
     <string name="game_stage_running">ゲーム実行中</string>

@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# Packages an Android OpenJDK from the pinned FCL APK as an APK asset.
+# Packages an Android OpenJDK from the pinned FCL APK.
+#
+# Java 21 is the runtime bundled inside the APK. Java 17 is not bundled; by
+# default its archive goes to dist/ and is served by the runtime index for
+# on-demand downloads.
 #
 # `BundledRuntime` extracts `runtime/jre<major>.zip` into the app's private
 # `filesDir/runtimes/jre<major>` on first use, because Android cannot dlopen
@@ -8,7 +12,7 @@
 #
 # Usage:
 #   ./scripts/package-android-jre.sh                 # JRE 21, arm64-v8a
-#   ./scripts/package-android-jre.sh --major 17      # also package JRE 17
+#   ./scripts/package-android-jre.sh --major 17 --output dist/jre17-arm64.zip
 #   ./scripts/package-android-jre.sh --fcl-apk /tmp/FCL.apk
 #   FCL_PROXY=https://ghfast.top/https://github.com ./scripts/package-android-jre.sh
 set -euo pipefail
@@ -98,9 +102,19 @@ fi
 echo "==> writing jre$MAJOR.zip"
 ( cd "$tmp/jre" && zip -r -q -9 "$tmp/jre$MAJOR.zip" . -x '._*' '__MACOSX/*' '*.DS_Store' '*.tar.xz' )
 if [[ -z "$OUTPUT" ]]; then
-  OUTPUT="$ASSETS/jre$MAJOR.zip"
+  # Only Java 21 belongs in the APK asset directory. Other majors are release
+  # downloads served by the runtime index, so keep their archives in dist/.
+  if [[ "$MAJOR" == "21" ]]; then
+    OUTPUT="$ASSETS/jre$MAJOR.zip"
+  else
+    OUTPUT="$ROOT/dist/jre$MAJOR.zip"
+  fi
 fi
 mkdir -p "$(dirname "$OUTPUT")"
 cp "$tmp/jre$MAJOR.zip" "$OUTPUT"
 du -h "$OUTPUT"
-echo "Done. Rebuild the APK to bundle the runtime."
+if [[ "$MAJOR" == "21" ]]; then
+  echo "Done. Rebuild the APK to bundle the runtime."
+else
+  echo "Done. Publish this archive with the runtime index for on-demand downloads."
+fi

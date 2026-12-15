@@ -71,7 +71,8 @@ object BundledRuntime {
     }
 
     /**
-     * Extracts every bundled archive that is not complete yet.
+     * Extracts every bundled archive that is not complete yet and removes
+     * extracted runtimes that this APK no longer ships (the old Java 17).
      *
      * A missing archive is skipped: the slim emulator build intentionally has
      * no assets, and its Java page reports the missing runtime instead of
@@ -81,11 +82,27 @@ object BundledRuntime {
         val root = File(context.filesDir, "runtimes")
         val assets = runCatching { context.assets.list("runtime")?.toList() }.getOrDefault(null)
             ?: return emptyList()
-        return assets
+        val bundled = assets
             .mapNotNull { name ->
                 val match = Regex("^jre(\\d+)\\.zip$").find(name) ?: return@mapNotNull null
                 match.groupValues[1].toIntOrNull()
             }
+            .toSet()
+        // Java 17 used to be bundled and may still be extracted on devices that
+        // upgraded. It is downloaded on demand now, so drop the stale copy.
+        root.listFiles().orEmpty()
+            .filter { directory ->
+                // Only the bundled `jre<major>` directories are ours; do not
+                // touch `jre17-arm64` packs owned by AndroidPackManager.
+                val major = Regex("^$DIRECTORY_PREFIX(\\d+)$")
+                    .find(directory.name)
+                    ?.groupValues
+                    ?.get(1)
+                    ?.toIntOrNull()
+                directory.isDirectory && major != null && major !in bundled
+            }
+            .forEach { directory -> directory.deleteRecursively() }
+        return bundled
             .sortedDescending()
             .mapNotNull { major -> ensure(context, major) }
     }

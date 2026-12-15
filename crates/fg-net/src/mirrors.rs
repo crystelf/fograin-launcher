@@ -495,6 +495,21 @@ mod tests {
     }
 
     #[test]
+    fn github_releases_prefer_ghproxy_in_china() {
+        let table = MirrorTable::from_toml(EMBEDDED).expect("embedded table parses");
+        let url =
+            "https://github.com/crystelf/fograin-launcher/releases/download/v0.2.0/jre17-arm64.zip";
+        let proxied = format!("https://gh-proxy.com/{url}");
+
+        let china = table.candidates(url, DownloadSource::Auto, Region::China);
+        assert_eq!(china.first().map(String::as_str), Some(proxied.as_str()));
+        assert!(china.contains(&url.to_string()));
+
+        let world = table.candidates(url, DownloadSource::Auto, Region::RestOfWorld);
+        assert_eq!(world.first().map(String::as_str), Some(url));
+    }
+
+    #[test]
     fn invalid_tables_are_rejected() {
         let missing_mirror = MirrorTable::from_toml(
             r#"

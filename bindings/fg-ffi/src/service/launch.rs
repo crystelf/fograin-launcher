@@ -344,6 +344,33 @@ impl Service {
                 }
             })?;
 
+        // Java 17 is no longer bundled in the APK. When a version requires it,
+        // fetch the published pack before planning instead of silently using
+        // the bundled Java 21 (Forge 1.20.1 expects 17). A failed download is
+        // non-fatal: `select_android_java` still falls back to a newer runtime.
+        let mut android_homes = android_java_homes.to_vec();
+        if java_home_override.is_none()
+            && Platform::detect() == Platform::Android
+            && resolved.java_major >= ANDROID_PACK_MIN_MAJOR
+            && !has_exact_android_java(&android_homes, resolved.java_major)
+        {
+            match self.ensure_android_pack(resolved.java_major, arch).await {
+                Ok(Some(marker)) => {
+                    let home = marker.home_dir(self.layout.root());
+                    android_homes.push(JavaHomeCandidate {
+                        home: home.display().to_string(),
+                        major: marker.major,
+                    });
+                }
+                Ok(None) => {}
+                Err(error) => tracing::warn!(
+                    major = resolved.java_major,
+                    %error,
+                    "automatic Android Java download failed; using an installed runtime"
+                ),
+            }
+        }
+
         // An explicit instance/global Java path always wins; only the automatic
         // path downloads a runtime. This is what makes the Java picker in the
         // instance settings sheet effective.
@@ -351,9 +378,7 @@ impl Service {
             // A runtime bundled with the APK (or explicitly staged) wins over
             // the selection/download path. This keeps `launch.plan` offline.
             explicit_java(path)?
-        } else if let Some(candidate) =
-            select_android_java(android_java_homes, resolved.java_major)?
-        {
+        } else if let Some(candidate) = select_android_java(&android_homes, resolved.java_major)? {
             candidate
         } else if let Some(path) = merged.java() {
             explicit_java(path)?
@@ -425,6 +450,25 @@ impl Service {
     }
 }
 
+/// Oldest Java major the published Android runtime index provides. Versions
+/// below it keep using the bundled Java 21 rather than attempting a download
+/// that cannot exist.
+const ANDROID_PACK_MIN_MAJOR: u32 = 17;
+
+/// Whether any Android home already provides exactly `required`.
+fn has_exact_android_java(homes: &[JavaHomeCandidate], required: u32) -> bool {
+    homes.iter().any(|candidate| {
+        let home = Path::new(candidate.home.trim());
+        if fg_java::android_jvm_library(home).is_none() {
+            return false;
+        }
+        let major = fg_java::JavaRuntime::from_home(home, fg_java::JavaSource::ExtraRoot)
+            .and_then(|runtime| runtime.major())
+            .unwrap_or(candidate.major);
+        major == required
+    })
+}
+
 /// Picks the smallest embedded runtime that satisfies the version's Java
 /// requirement.
 ///
@@ -483,4 +527,45 @@ fn plan_warnings(plan: &LaunchPlan) -> Vec<String> {
         warnings.push("error.launch.jli_missing".to_string());
     }
     warnings
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    fn runtime_home(root: &Path, name: &str, java_version: &str) -> PathBuf {
+        let home = root.join(name);
+        fs::create_dir_all(home.join("lib/server")).expect("lib");
+        fs::write(home.join("lib/server/libjvm.so"), b"jvm").expect("jvm");
+        fs::write(
+            home.join("release"),
+            format!("JAVA_VERSION=\"{java_version}\"\nOS_ARCH=\"aarch64\"\n"),
+        )
+        .expect("release");
+        home
+    }
+
+    fn candidate(home: PathBuf, major: u32) -> JavaHomeCandidate {
+        JavaHomeCandidate {
+            home: home.display().to_string(),
+            major,
+        }
+    }
+
+    #[test]
+    fn exact_android_runtime_must_match_the_release_major() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let java17 = runtime_home(directory.path(), "jre17-arm64", "17.0.12");
+        let java21 = runtime_home(directory.path(), "jre21", "21.0.9");
+
+        assert!(has_exact_android_java(&[candidate(java17.clone(), 17)], 17));
+        assert!(!has_exact_android_java(&[candidate(java21, 21)], 17));
+        // A path without libjvm.so must not satisfy the check even if the
+        // directory name says otherwise.
+        let empty = directory.path().join("jre17-empty");
+        fs::create_dir_all(&empty).expect("empty");
+        assert!(!has_exact_android_java(&[candidate(empty, 17)], 17));
+    }
 }

@@ -1023,6 +1023,60 @@ fn runtime_pack_remove_requires_an_installed_pack() {
 }
 
 #[test]
+fn ensure_android_pack_reuses_an_installed_runtime_without_network() {
+    let (directory, service) = fixture();
+    let arch = fg_java::JavaArch::host();
+    let home = directory.path().join("runtimes/jre17-arm64");
+    std::fs::create_dir_all(home.join("lib/server")).expect("lib");
+    std::fs::write(home.join("lib/server/libjvm.so"), b"jvm").expect("jvm");
+    std::fs::write(home.join("release"), "JAVA_VERSION=\"17.0.12\"\n").expect("release");
+    std::fs::write(
+        home.join("fograin-android-pack.json"),
+        serde_json::to_vec(&json!({
+            "schemaVersion": 1,
+            "id": "jre17-arm64",
+            "major": 17,
+            "arch": arch.to_string(),
+            "version": "17.0.12",
+            "url": "",
+            "sha256": "",
+            "home": "",
+            "installedAtMs": 0,
+        }))
+        .expect("marker"),
+    )
+    .expect("write marker");
+
+    service.block_on(async {
+        let marker = service
+            .ensure_android_pack(17, arch)
+            .await
+            .expect("ensure")
+            .expect("installed pack");
+        assert_eq!(marker.major, 17);
+        assert_eq!(marker.id, "jre17-arm64");
+    });
+}
+
+#[test]
+fn ensure_android_pack_respects_disabled_auto_download() {
+    let (_directory, service) = fixture();
+    service.block_on(async {
+        service
+            .rpc("java.policy.set", json!({ "autoDownload": false }))
+            .await
+            .expect("disable auto download");
+        assert!(
+            service
+                .ensure_android_pack(17, fg_java::JavaArch::host())
+                .await
+                .expect("ensure")
+                .is_none()
+        );
+    });
+}
+
+#[test]
 fn java_list_reports_android_packs_without_an_executable() {
     let (directory, service) = fixture();
     let home = directory.path().join("runtimes/android-jre17-arm64");
@@ -1089,5 +1143,91 @@ fn android_settings_reject_an_unknown_field() {
             .await
             .expect_err("unknown field");
         assert_eq!(error.message_key, "error.config.unknown_field");
+    });
+}
+
+#[test]
+fn ensure_android_pack_downloads_and_installs_the_indexed_pack() {
+    use sha2::{Digest, Sha256};
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path},
+    };
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    let arch = fg_java::JavaArch::host();
+    let os_arch = match arch {
+        fg_java::JavaArch::Arm64 => "aarch64",
+        fg_java::JavaArch::X86_64 => "x86_64",
+        other => panic!("unsupported test arch: {other}"),
+    };
+    let mut writer = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, contents) in [
+        (
+            "release",
+            format!("JAVA_VERSION=\"17.0.12\"\nOS_ARCH=\"{os_arch}\"\n"),
+        ),
+        ("lib/server/libjvm.so", "jvm".to_string()),
+        ("lib/libjli.so", "jli".to_string()),
+    ] {
+        writer
+            .start_file(name, SimpleFileOptions::default())
+            .expect("zip entry");
+        std::io::Write::write_all(&mut writer, contents.as_bytes()).expect("zip contents");
+    }
+    let archive = writer.finish().expect("finish zip").into_inner();
+    let sha256 = format!("{:x}", Sha256::digest(&archive));
+
+    let server_runtime = tokio::runtime::Runtime::new().expect("wiremock runtime");
+    let server = server_runtime.block_on(MockServer::start());
+    let pack_url = format!("{}/jre17.zip", server.uri());
+    let index = json!({
+        "schema": 1,
+        "packs": [{
+            "id": "jre17-arm64",
+            "major": 17,
+            "arch": arch.to_string(),
+            "version": "17.0.12",
+            "url": pack_url,
+            "sha256": sha256,
+            "size": archive.len(),
+            "home": ""
+        }]
+    });
+    server_runtime.block_on(async {
+        Mock::given(method("GET"))
+            .and(path("/index.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&index))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/jre17.zip"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(archive.clone()))
+            .mount(&server)
+            .await;
+    });
+
+    let directory = TempDir::new().expect("tempdir");
+    std::fs::write(
+        directory.path().join("launcher.toml"),
+        format!(
+            "[android]\npack_index_url = \"{}/index.json\"\n",
+            server.uri()
+        ),
+    )
+    .expect("config");
+    let service = Service::new(directory.path().to_path_buf()).expect("service");
+    service.block_on(async {
+        let marker = service
+            .ensure_android_pack(17, arch)
+            .await
+            .expect("ensure")
+            .expect("downloaded pack");
+        assert_eq!(marker.major, 17);
+        assert_eq!(marker.id, "jre17-arm64");
+        assert!(
+            fg_java::android_jvm_library(&marker.home_dir(directory.path())).is_some(),
+            "installed runtime has no libjvm.so"
+        );
     });
 }

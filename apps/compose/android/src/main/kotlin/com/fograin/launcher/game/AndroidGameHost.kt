@@ -7,6 +7,7 @@ import android.os.Build
 import android.util.Log
 import androidx.activity.result.ActivityResultLauncher
 import com.fograin.launcher.GameActivity
+import com.fograin.launcher.platform.AppRuntime
 import com.fograin.launcher.platform.CoreClient
 import com.fograin.launcher.platform.CoreException
 import com.fograin.launcher.platform.CoreLaunchPlanResponse
@@ -222,15 +223,19 @@ class AndroidGameHost(
         return true
     }
 
-    /** The major is encoded in the bundled directory name (`jre21`). */
+    /** The major is encoded in the directory name (`jre21`, `jre17-arm64`). */
     private fun bundledMajor(home: File): Int =
-        home.name.removePrefix("jre").toIntOrNull() ?: 21
+        runtimePackMajor(home.name) ?: 21
 
-    /** Installed packs under `<external files>/runtimes/jreNN`. */
+    /** Installed packs under `<data root>/runtimes/jreNN-arm64`. */
     private fun installedPackHomes(): List<Pair<File, Int>> {
-        val root = context.getExternalFilesDir(null) ?: context.filesDir
+        // The core writes packs under its configured data root; a user-chosen
+        // root must win over the default external directory.
+        val root = AppRuntime.dataRoot?.let(::File)
+            ?: context.getExternalFilesDir(null)
+            ?: context.filesDir
         return File(root, "runtimes").listFiles().orEmpty().mapNotNull { home ->
-            val major = home.name.removePrefix("jre").toIntOrNull() ?: return@mapNotNull null
+            val major = runtimePackMajor(home.name) ?: return@mapNotNull null
             if (File(home, "lib/server/libjvm.so").isFile) home to major else null
         }
     }

@@ -328,6 +328,48 @@ impl Service {
         Ok(json!({ "ok": true, "id": marker.id }))
     }
 
+    /// Ensures an exact Android runtime major is installed, downloading the
+    /// published pack when the APK does not bundle it.
+    ///
+    /// Java 17 is no longer shipped in the APK: a version that requires it gets
+    /// the runtime from the release index (ghproxy-mirrored) instead of
+    /// silently launching on the bundled Java 21. An empty result means the
+    /// caller should use whatever runtime is already available; `auto_download`
+    /// being off is the normal reason.
+    pub(super) async fn ensure_android_pack(
+        &self,
+        major: u32,
+        arch: JavaArch,
+    ) -> Result<Option<fg_java::AndroidPackMarker>> {
+        let config = self.config()?;
+        if !config.java.auto_download {
+            return Ok(None);
+        }
+        let manager = self.android_pack_manager()?;
+        if let Some(marker) = manager
+            .installed()
+            .into_iter()
+            .find(|marker| marker.major == major && marker.arch.is_compatible(arch))
+            && fg_java::android_jvm_library(&marker.home_dir(self.layout.root())).is_some()
+        {
+            return Ok(Some(marker));
+        }
+        let index_url = effective_pack_index(&config);
+        if index_url.is_empty() {
+            return Ok(None);
+        }
+        let index = manager.index(&index_url).await?;
+        let pack = index.select(arch, major)?;
+        tracing::info!(
+            major,
+            arch = %arch,
+            pack = %pack.id,
+            "downloading the Android runtime required by the launch"
+        );
+        let marker = manager.ensure_installed(pack).await?;
+        Ok(Some(marker))
+    }
+
     fn android_pack_manager(&self) -> Result<AndroidPackManager> {
         let config = self.config()?;
         Ok(AndroidPackManager::new(

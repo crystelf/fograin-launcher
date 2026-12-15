@@ -289,6 +289,12 @@ jobs:
               "$apksigner" verify --print-certs "$apk"
             fi
           fi
+          # Java 17 is intentionally absent: older versions download it on
+          # demand. Shipping it again would add ~35 MB to every install.
+          if unzip -l "$apk" | grep -q "assets/runtime/jre17.zip"; then
+            echo "::error::APK must not bundle Java 17; it is downloaded on demand."
+            exit 1
+          fi
           # A test APK is only useful if the renderer, LWJGL and JRE assets
           # actually made it into the package. Fail the release instead of
           # publishing an APK that cannot start a game.

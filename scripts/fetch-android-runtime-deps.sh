@@ -18,6 +18,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUNTIME_ASSETS="$ROOT/apps/compose/android-runtime/src/main/assets/runtime"
 ABIS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -27,13 +28,26 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# Only Java 21 ships inside the APK. Java 17 used to be bundled; drop a
+# leftover archive so it cannot slip into the package. Versions that need 17
+# fetch it from the runtime index on demand.
+if [[ -d "$RUNTIME_ASSETS" ]]; then
+  for archive in "$RUNTIME_ASSETS"/jre*.zip; do
+    [[ -e "$archive" ]] || continue
+    if [[ "$(basename "$archive")" != "jre21.zip" ]]; then
+      echo "==> removing stale $(basename "$archive")"
+      rm -f "$archive"
+    fi
+  done
+fi
+
 if [[ ${#ABIS[@]} -eq 0 ]]; then
   "$ROOT/scripts/build-gl4es-android.sh"
   "$ROOT/scripts/fetch-lwjgl-android.sh"
   "$ROOT/scripts/fetch-android-renderers.sh"
   "$ROOT/scripts/build-android-java-runner.sh"
-  # JRE 21 is the bundled runtime; 1.20.5+ needs 21 and it also runs 1.20.1.
-  # JRE 17 stays available as a downloadable pack (see package-android-jre.sh).
+  # JRE 21 is the only bundled runtime; 1.20.5+ needs 21 and it also runs
+  # 1.20.1. Java 17 is downloaded on demand for versions that require it.
   "$ROOT/scripts/package-android-jre.sh" --major 21
 else
   for abi in "${ABIS[@]}"; do
@@ -42,7 +56,7 @@ else
     if [[ "$abi" == "arm64-v8a" ]]; then
       "$ROOT/scripts/fetch-android-renderers.sh"
       "$ROOT/scripts/build-android-java-runner.sh" "$abi"
-          "$ROOT/scripts/package-android-jre.sh" --major 21 --abi "$abi"
+      "$ROOT/scripts/package-android-jre.sh" --major 21 --abi "$abi"
     fi
   done
 fi

@@ -43,7 +43,9 @@ internal fun coreErrorCopy(messageKey: String, detail: String?): String =
         "error.launch.android_requires_plan" -> "Android 上没有可执行的 java，请通过嵌入式运行时启动游戏。"
         "error.launch.jvm_library" -> "Android 运行时缺少 libjvm.so，请重新下载运行时。"
         "error.launch.java_home" -> "这个 Java 运行时目录不完整，请重新解压或下载。"
-        "error.launch.java_required" -> "这个版本需要更高版本的 Java（1.20.5 及以上需要 Java 21）。请下载对应运行时。"
+        "error.launch.java_required" ->
+            "这个版本需要更高版本的 Java（1.20.5 及以上需要 Java 21）。" +
+                "启动器会尝试自动下载；失败时请在设置中手动安装。"
         "error.launch.native_library" -> "Android 运行时的原生库目录不存在，请重新下载运行时。"
         "error.launch.plan_failed" -> "无法生成启动计划，请确认实例已经安装完成。"
         "error.launch.game_process_died" -> "游戏进程意外结束，请查看日志。"
