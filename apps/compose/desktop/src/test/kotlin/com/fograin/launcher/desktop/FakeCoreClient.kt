@@ -79,6 +79,9 @@ class FakeCoreClient : CoreClient {
             """{"ok":true,"platform":"macos","appVersion":"0.1.0","dataRoot":"/tmp/fograin-test","javaCount":5,"activeTasks":0,"diskFreeBytes":510000000000,"totalMemoryBytes":17179869184,"instanceCount":3}""",
         )
 
+        "tutorial.get" -> json("""{"ok":true,"completed":true}""")
+        "tutorial.complete" -> json("""{"ok":true,"completed":true}""")
+
         "gameConfig.get" -> json(
             """{"ok":true,"username":"${gameConfig.username}","memoryMb":${gameConfig.memoryMb},"java":null,"jvmArgs":"${gameConfig.jvmArgs}","resolution":[${gameConfig.resolution?.joinToString(",") ?: ""}],"fullscreen":${gameConfig.fullscreen},"showLog":${gameConfig.showLog},"autoCompleteResources":${gameConfig.autoCompleteResources}}""",
         )

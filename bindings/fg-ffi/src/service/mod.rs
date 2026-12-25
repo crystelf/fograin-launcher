@@ -25,6 +25,7 @@ mod settings;
 mod tasks;
 #[cfg(test)]
 mod tests;
+mod tutorial;
 mod versions;
 mod worlds;
 
@@ -507,9 +508,12 @@ impl Service {
             "settings.set" => self.settings_set(&params).await,
             "gameConfig.get" => self.game_config_value(),
             "gameConfig.set" => self.game_config_set(&params).await,
+            "tutorial.get" => self.tutorial_get(),
+            "tutorial.complete" => self.tutorial_complete(),
 
             "accounts.list" => self.accounts_list(),
             "accounts.addOffline" => self.accounts_add_offline(&params),
+            "accounts.replaceOffline" => self.accounts_replace_offline(&params),
             "accounts.select" => self.accounts_select(&params),
             "accounts.remove" => self.accounts_remove(&params).await,
             "accounts.refresh" => self.accounts_refresh(&params).await,

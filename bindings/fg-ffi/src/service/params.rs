@@ -430,6 +430,15 @@ pub(super) struct AccountNameRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub(super) struct AccountRenameRequest {
+    #[serde(default)]
+    pub(super) id: Option<String>,
+    #[serde(default)]
+    pub(super) name: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct OptionalIdRequest {
     #[serde(default)]
     pub(super) id: Option<String>,

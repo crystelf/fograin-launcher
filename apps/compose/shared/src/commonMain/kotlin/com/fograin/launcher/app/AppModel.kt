@@ -93,6 +93,7 @@ class AppModel internal constructor(
     val instanceSettings = InstanceSettingsActions(this)
     val java = JavaActions(this)
     val account = AccountActions(this)
+    val tutorial = TutorialActions(this)
     val community = CommunityActions(this)
     val content = ContentManagerActions(this)
     val contentBrowser = ContentBrowserActions(this)
@@ -144,6 +145,7 @@ class AppModel internal constructor(
         state = _state.asStateFlow()
 
         scope.launch { refreshCoreData() }
+        scope.launch { tutorial.openOnFirstRun() }
         // Warm the download/network settings so opening Settings does not pop
         // a loading spinner in the middle of the entrance animation.
         scope.launch { settings.load() }
@@ -448,6 +450,8 @@ class AppModel internal constructor(
      */
     private enum class BackStep {
         ALERT,
+        OFFLINE_NAME_PROMPT,
+        TUTORIAL,
         MODPACK_IMPORT,
         SETTINGS,
         COMMUNITY_LOGIN,
@@ -473,6 +477,8 @@ class AppModel internal constructor(
         val downloads = current.destination == AppDestination.DOWNLOADS
         return when {
             current.alert != null -> BackStep.ALERT
+            current.offlineNamePrompt != null -> BackStep.OFFLINE_NAME_PROMPT
+            current.tutorial.open -> BackStep.TUTORIAL
             current.modpack.pack != null -> BackStep.MODPACK_IMPORT
             current.settingsWindow.open -> BackStep.SETTINGS
             current.community.login.open -> BackStep.COMMUNITY_LOGIN
@@ -506,6 +512,8 @@ class AppModel internal constructor(
     fun back() {
         when (nextBackStep()) {
             BackStep.ALERT -> dismissAlert()
+            BackStep.OFFLINE_NAME_PROMPT -> account.dismissCommunityNamePrompt()
+            BackStep.TUTORIAL -> tutorial.close()
             BackStep.MODPACK_IMPORT -> modpack.dismiss()
             BackStep.SETTINGS -> settings.back()
             BackStep.COMMUNITY_LOGIN -> community.cancelLogin()

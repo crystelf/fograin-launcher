@@ -196,6 +196,12 @@ data class CoreAppSnapshot(
     val instanceCount: Int = 0,
 )
 
+/** Completion state returned by `tutorial.get`. */
+@Serializable
+data class CoreTutorialState(
+    val completed: Boolean = false,
+)
+
 /** One row of `java.list`. */
 @Serializable
 data class CoreJavaRuntime(

@@ -50,6 +50,15 @@ class CommunityActions(private val model: AppModel) {
 
     private fun nowMillis(): Long = Clock.System.now().toEpochMilliseconds()
 
+    /** Asks after a fresh login whether to replace the offline name with the community ID. */
+    private fun offerCommunityOfflineName(user: CommunityUser) {
+        val account = model.state.value.account
+        val offline = account.selected?.takeIf { it.kind == "offline" }
+            ?: account.accounts.firstOrNull { it.kind == "offline" }
+        if (offline == null || offline.name == user.id) return
+        model.setState { it.copy(offlineNamePrompt = user.id) }
+    }
+
     // ------------------------------------------------------------------
     // Session lifecycle
     // ------------------------------------------------------------------
@@ -307,6 +316,7 @@ class CommunityActions(private val model: AppModel) {
             )
         }
         model.showNotice("已登录 Crystelf Lab 社区", Notice.Tone.SUCCESS)
+        offerCommunityOfflineName(user)
         if (model.state.value.destination == com.fograin.launcher.ui.AppDestination.COMMUNITY) {
             refresh()
         }
@@ -341,6 +351,7 @@ class CommunityActions(private val model: AppModel) {
                     login = CommunityLoginUiState(),
                     feeds = it.community.feeds - CommunityTab.FOLLOWING,
                 ),
+                offlineNamePrompt = null,
             )
         }
         if (currentToken != null) {
@@ -367,6 +378,7 @@ class CommunityActions(private val model: AppModel) {
                     },
                     feeds = it.community.feeds - CommunityTab.FOLLOWING,
                 ),
+                offlineNamePrompt = null,
             )
         }
         if (showNotice) {

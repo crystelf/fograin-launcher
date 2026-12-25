@@ -65,6 +65,10 @@ import com.fograin.launcher.app.Notice
 import com.fograin.launcher.platform.platformServices
 import com.fograin.launcher.resources.Res
 import com.fograin.launcher.resources.action_ok
+import com.fograin.launcher.resources.community_id_prompt_body
+import com.fograin.launcher.resources.community_id_prompt_keep
+import com.fograin.launcher.resources.community_id_prompt_replace
+import com.fograin.launcher.resources.community_id_prompt_title
 import com.fograin.launcher.resources.global_search_open
 import com.fograin.launcher.resources.modpack_drop_body
 import com.fograin.launcher.resources.modpack_drop_title
@@ -92,6 +96,7 @@ import com.fograin.launcher.ui.downloads.DownloadsScreen
 import com.fograin.launcher.ui.home.HomeScreen
 import com.fograin.launcher.ui.library.LibraryScreen
 import com.fograin.launcher.ui.search.GlobalSearchSheet
+import com.fograin.launcher.ui.tutorial.TutorialSheet
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.request.crossfade
@@ -466,6 +471,38 @@ fun FograinApp(
         )
     }
 
+    state.offlineNamePrompt?.let { communityId ->
+        val account = state.account
+        val currentName = account.selected
+            ?.takeIf { it.kind == "offline" }
+            ?.name
+            ?: account.accounts.firstOrNull { it.kind == "offline" }?.name
+            ?: account.displayName
+        AlertDialog(
+            onDismissRequest = model.account::dismissCommunityNamePrompt,
+            title = { Text(stringResource(Res.string.community_id_prompt_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        Res.string.community_id_prompt_body,
+                        communityId,
+                        currentName,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = model.account::confirmCommunityNamePrompt) {
+                    Text(stringResource(Res.string.community_id_prompt_replace))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = model.account::dismissCommunityNamePrompt) {
+                    Text(stringResource(Res.string.community_id_prompt_keep))
+                }
+            },
+        )
+    }
+
     // Each host keeps its payload composed through the slide-out animation.
     // Instance management and modpack import/export live on in-window pages
     // now, so only the project inspector, global search and account panel
@@ -489,6 +526,19 @@ fun FograinApp(
         onDismissRequest = model.account::close,
     ) {
         AccountSheet(model = model, state = state)
+    }
+
+    AnimatedSheetHost(
+        value = state.tutorial.takeIf { it.open },
+        onDismissRequest = model.tutorial::close,
+    ) {
+        TutorialSheet(
+            onClose = model.tutorial::close,
+            onLogin = {
+                model.tutorial.close()
+                model.community.beginLogin()
+            },
+        )
     }
 
     CommunityComposerSheet(model = model, state = state)

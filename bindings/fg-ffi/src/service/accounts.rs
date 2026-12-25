@@ -32,6 +32,19 @@ impl Service {
         }))
     }
 
+    pub(super) fn accounts_replace_offline(&self, params: &Value) -> Result<Value> {
+        let request: AccountRenameRequest = from_value(params)?;
+        let name = request.name.trim();
+        let mut store = self.accounts.lock().expect("accounts poisoned");
+        let account = store.replace_offline(request.id.as_deref(), name)?.clone();
+        store.save()?;
+        let selected = store.selected_id().unwrap_or_default().to_string();
+        Ok(json!({
+            "account": AccountRow::from_account(&account, &selected),
+            "selectedId": selected,
+        }))
+    }
+
     pub(super) fn accounts_select(&self, params: &Value) -> Result<Value> {
         let request: IdRequest = from_value(params)?;
         let mut store = self.accounts.lock().expect("accounts poisoned");

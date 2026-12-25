@@ -133,6 +133,8 @@ internal fun coreErrorCopy(messageKey: String, detail: String?): String =
         "error.auth.accounts_write", "error.auth.accounts_serialize",
         "error.auth.credentials_write", "error.auth.accounts_schema" ->
         "账户数据无法读取或保存，请检查数据目录权限。"
+        "error.auth.name_length", "error.auth.name_characters" ->
+        "玩家名称需为 3–16 位字母、数字或下划线。"
         "error.content.kind" -> "不支持的内容类型。"
         "error.content.source" -> "不支持的内容来源。"
         "error.content.project_id", "error.content.version_id" ->

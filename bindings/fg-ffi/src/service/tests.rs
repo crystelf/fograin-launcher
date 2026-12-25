@@ -29,6 +29,52 @@ fn app_snapshot_reports_counts() {
 }
 
 #[test]
+fn offline_replacement_renames_the_selected_account() {
+    let (_dir, service) = fixture();
+    service.block_on(async {
+        service
+            .rpc("accounts.addOffline", json!({ "name": "Steve" }))
+            .await
+            .expect("offline account");
+        let replaced = service
+            .rpc("accounts.replaceOffline", json!({ "name": "Community1" }))
+            .await
+            .expect("replace offline");
+        assert_eq!(replaced["account"]["name"], json!("Community1"));
+
+        let session = service
+            .resolve_auth_session(None, None)
+            .await
+            .expect("launch session");
+        assert_eq!(session.name(), "Community1");
+    });
+}
+
+#[test]
+fn tutorial_completion_round_trip() {
+    let (_dir, service) = fixture();
+    service.block_on(async {
+        let state = service
+            .rpc("tutorial.get", json!({}))
+            .await
+            .expect("tutorial state");
+        assert_eq!(state["completed"], json!(false));
+
+        let completed = service
+            .rpc("tutorial.complete", json!({}))
+            .await
+            .expect("complete");
+        assert_eq!(completed["completed"], json!(true));
+
+        let again = service
+            .rpc("tutorial.get", json!({}))
+            .await
+            .expect("tutorial state again");
+        assert_eq!(again["completed"], json!(true));
+    });
+}
+
+#[test]
 fn instances_list_round_trip() {
     let (_dir, service) = fixture();
     service.block_on(async {

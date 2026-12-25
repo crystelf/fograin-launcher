@@ -106,6 +106,10 @@ internal class FakeCore : CoreClient {
                 """{"ok":true,"platform":"test","appVersion":"0.1.0","dataRoot":"/tmp/fograin-test","javaCount":5,"activeTasks":0,"diskFreeBytes":510000000000,"totalMemoryBytes":17179869184,"instanceCount":2}""",
             )
 
+            "tutorial.get" -> json("""{"ok":true,"completed":true}""")
+
+            "tutorial.complete" -> json("""{"ok":true,"completed":true}""")
+
             "gameConfig.get" -> json(
                 """{"ok":true,"username":"Steve_Fog","memoryMb":6144,"java":null,"jvmArgs":"","resolution":[1920,1080],"fullscreen":false,"showLog":false,"autoCompleteResources":true}""",
             )

@@ -1,12 +1,18 @@
 package com.fograin.launcher.app
 
+import com.fograin.launcher.platform.CoreAccount
 import com.fograin.launcher.platform.CoreAccountList
 import com.fograin.launcher.platform.CoreYggdrasilLoginResult
 import com.fograin.launcher.platform.decode
+import com.fograin.launcher.resources.Res
+import com.fograin.launcher.resources.account_added_notice
+import com.fograin.launcher.resources.account_community_name_replaced_notice
+import com.fograin.launcher.resources.account_renamed_notice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.jetbrains.compose.resources.getString
 
 /**
  * Account panel: offline accounts and third-party Yggdrasil /
@@ -30,6 +36,7 @@ class AccountActions(private val model: AppModel) {
                     pendingId = null,
                     pendingServerName = "",
                     pendingProfiles = emptyList(),
+                    editingOfflineId = null,
                 ),
             )
         }
@@ -45,6 +52,7 @@ class AccountActions(private val model: AppModel) {
                     error = null,
                     pendingId = null,
                     pendingProfiles = emptyList(),
+                    editingOfflineId = null,
                 ),
             )
         }
@@ -66,6 +74,7 @@ class AccountActions(private val model: AppModel) {
                     pendingId = null,
                     pendingServerName = "",
                     pendingProfiles = emptyList(),
+                    editingOfflineId = null,
                 ),
             )
         }
@@ -73,7 +82,29 @@ class AccountActions(private val model: AppModel) {
     }
 
     fun showOfflineForm() {
-        model.setState { it.copy(account = it.account.copy(stage = AccountStage.OFFLINE, error = null)) }
+        model.setState {
+            it.copy(
+                account = it.account.copy(
+                    stage = AccountStage.OFFLINE,
+                    error = null,
+                    editingOfflineId = null,
+                ),
+            )
+        }
+    }
+
+    /** Opens the offline form prefilled with an existing account name. */
+    fun editOffline(account: CoreAccount) {
+        if (account.kind != "offline") return
+        model.setState {
+            it.copy(
+                account = it.account.copy(
+                    stage = AccountStage.OFFLINE,
+                    error = null,
+                    editingOfflineId = account.id,
+                ),
+            )
+        }
     }
 
     fun showYggdrasilForm() {
@@ -133,15 +164,63 @@ class AccountActions(private val model: AppModel) {
             setError("请输入玩家名称。")
             return
         }
-        submit("无法创建离线账户") {
+        val editingId = model.state.value.account.editingOfflineId
+        submit(if (editingId == null) "无法创建离线账户" else "无法修改离线账户名称") {
+            if (editingId == null) {
+                model.core.rpc(
+                    "accounts.addOffline",
+                    buildJsonObject { put("name", trimmed) },
+                )
+            } else {
+                model.core.rpc(
+                    "accounts.replaceOffline",
+                    buildJsonObject {
+                        put("id", editingId)
+                        put("name", trimmed)
+                    },
+                )
+            }
+            load()
+            model.setState {
+                it.copy(
+                    account = it.account.copy(
+                        stage = AccountStage.LIST,
+                        error = null,
+                        editingOfflineId = null,
+                    ),
+                )
+            }
+            model.showNotice(
+                if (editingId == null) {
+                    getString(Res.string.account_added_notice, trimmed)
+                } else {
+                    getString(Res.string.account_renamed_notice)
+                },
+                Notice.Tone.SUCCESS,
+            )
+        }
+    }
+
+    /** Confirms the post-login decision to replace the offline name with the community ID. */
+    fun confirmCommunityNamePrompt() {
+        val communityId = model.state.value.offlineNamePrompt ?: return
+        submit("无法替换离线账户名称") {
             model.core.rpc(
-                "accounts.addOffline",
-                buildJsonObject { put("name", trimmed) },
+                "accounts.replaceOffline",
+                buildJsonObject { put("name", communityId) },
             )
             load()
-            model.setState { it.copy(account = it.account.copy(stage = AccountStage.LIST, error = null)) }
-            model.showNotice("已添加离线账户 $trimmed", Notice.Tone.SUCCESS)
+            model.setState { it.copy(offlineNamePrompt = null) }
+            model.showNotice(
+                getString(Res.string.account_community_name_replaced_notice),
+                Notice.Tone.SUCCESS,
+            )
         }
+    }
+
+    /** Keeps the current offline name unchanged. */
+    fun dismissCommunityNamePrompt() {
+        model.setState { it.copy(offlineNamePrompt = null) }
     }
 
     /** Signs in to a third-party server; a multi-profile account moves to the picker. */

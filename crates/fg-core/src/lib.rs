@@ -12,6 +12,7 @@ pub mod error;
 pub mod paths;
 pub mod platform;
 pub mod process;
+pub mod tutorial;
 pub mod util;
 
 pub use config::{

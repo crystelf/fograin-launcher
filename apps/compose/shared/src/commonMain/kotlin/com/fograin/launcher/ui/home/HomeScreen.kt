@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
@@ -102,6 +103,7 @@ const val HomeTaskQueueTag: String = "home-task-queue"
 const val HomeOverflowTag: String = "home-overflow"
 const val HomeImportModpackTag: String = "home-import-modpack"
 const val HomeDownloadQueueTag: String = "home-download-queue"
+const val HomeTutorialTag: String = "home-tutorial"
 
 fun homeDownloadPauseTag(taskId: String): String = "home-download-pause-$taskId"
 
@@ -188,6 +190,17 @@ fun HomeScreen(model: AppModel, state: AppUiState) {
                             onClick = {
                                 menuOpen = false
                                 model.modpack.startImport()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.home_tutorial)) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.School, contentDescription = null)
+                            },
+                            modifier = Modifier.testTag(HomeTutorialTag),
+                            onClick = {
+                                menuOpen = false
+                                model.tutorial.open()
                             },
                         )
                     }
@@ -475,7 +488,7 @@ private fun EmptyHomeHero(onAddInstance: () -> Unit) {
             Button(onClick = onAddInstance) {
                 Icon(Icons.Filled.Add, contentDescription = null)
                 Spacer(Modifier.size(6.dp))
-                Text(stringResource(Res.string.action_add_instance))
+                Text(stringResource(Res.string.home_download_game))
             }
         }
     }

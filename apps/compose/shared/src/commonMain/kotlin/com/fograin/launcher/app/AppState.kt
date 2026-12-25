@@ -206,6 +206,8 @@ data class AccountUiState(
     val isLoading: Boolean = false,
     val isSubmitting: Boolean = false,
     val error: String? = null,
+    /** Non-null while the offline form is renaming an existing account. */
+    val editingOfflineId: String? = null,
     /** Server metadata for the profile picker after a multi-profile login. */
     val pendingId: String? = null,
     val pendingServerName: String = "",
@@ -678,6 +680,11 @@ data class HomeProfile(
     val isCommunity: Boolean,
 )
 
+/** Beginner guide sheet visibility. Its copy comes from Compose resources. */
+data class TutorialUiState(
+    val open: Boolean = false,
+)
+
 /** Everything the Compose shell renders. */
 data class AppUiState(
     val settings: CoreSettings,
@@ -719,10 +726,13 @@ data class AppUiState(
     val isInitialLoading: Boolean = true,
     val notice: Notice? = null,
     val alert: AppAlert? = null,
+    /** Community user ID waiting for the replace-offline-name decision. */
+    val offlineNamePrompt: String? = null,
     val updates: UpdateUiState = UpdateUiState(),
     val download: DownloadUiState = DownloadUiState(),
     val java: JavaUiState = JavaUiState(),
     val account: AccountUiState = AccountUiState(),
+    val tutorial: TutorialUiState = TutorialUiState(),
     val community: CommunityUiState = CommunityUiState(),
     val content: ContentManagerUiState = ContentManagerUiState(),
     val contentBrowser: ContentBrowserUiState = ContentBrowserUiState(),

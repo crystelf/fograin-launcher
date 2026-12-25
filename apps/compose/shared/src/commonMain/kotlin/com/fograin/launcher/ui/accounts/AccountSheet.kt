@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Refresh
@@ -95,6 +96,7 @@ fun AccountSheet(model: AppModel, state: AppUiState) {
     ) {
         AccountHeader(
             stage = account.stage,
+            renamingOffline = account.editingOfflineId != null,
             onBack = model::back,
             onClose = model.account::close,
         )
@@ -165,10 +167,17 @@ fun AccountSheet(model: AppModel, state: AppUiState) {
 }
 
 @Composable
-private fun AccountHeader(stage: AccountStage, onBack: () -> Unit, onClose: () -> Unit) {
+private fun AccountHeader(
+    stage: AccountStage,
+    renamingOffline: Boolean,
+    onBack: () -> Unit,
+    onClose: () -> Unit,
+) {
     val title = when (stage) {
         AccountStage.LIST -> stringResource(Res.string.account_title)
-        AccountStage.OFFLINE -> stringResource(Res.string.account_offline_title)
+        AccountStage.OFFLINE -> stringResource(
+            if (renamingOffline) Res.string.account_offline_title_rename else Res.string.account_offline_title,
+        )
         AccountStage.YGGDRASIL -> stringResource(Res.string.account_yggdrasil_title)
         AccountStage.PROFILES -> stringResource(Res.string.account_profile_title)
     }
@@ -329,6 +338,15 @@ private fun AccountRow(model: AppModel, account: CoreAccount, onDelete: () -> Un
                     )
                 }
             }
+            if (account.kind == "offline") {
+                IconButton(onClick = { model.account.editOffline(account) }) {
+                    Icon(
+                        Icons.Outlined.Edit,
+                        contentDescription = stringResource(Res.string.account_rename_offline),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             IconButton(onClick = onDelete) {
                 Icon(
                     Icons.Outlined.Delete,
@@ -342,7 +360,12 @@ private fun AccountRow(model: AppModel, account: CoreAccount, onDelete: () -> Un
 
 @Composable
 private fun OfflineAccountStage(model: AppModel, state: AppUiState) {
-    var name by remember { mutableStateOf("") }
+    val editingId = state.account.editingOfflineId
+    val initialName = state.account.accounts
+        .firstOrNull { it.id == editingId }
+        ?.name
+        .orEmpty()
+    var name by remember(editingId) { mutableStateOf(initialName) }
     val submitting = state.account.isSubmitting
 
     OutlinedTextField(
@@ -369,7 +392,11 @@ private fun OfflineAccountStage(model: AppModel, state: AppUiState) {
         if (submitting) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
         } else {
-            Text(stringResource(Res.string.account_create_and_use))
+            Text(
+                stringResource(
+                    if (editingId == null) Res.string.account_create_and_use else Res.string.account_save_name,
+                ),
+            )
         }
     }
 }
